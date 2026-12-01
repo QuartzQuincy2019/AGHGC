@@ -840,9 +840,9 @@ var CANONICAL_VERSIONS = [
     "end": "2026-04-08T11:59:59+08:00",
     "permanent": false,
     "title": {
-      "zh-CN": "??????",
-      "en": "??????",
-      "jp": "??????"
+      "zh-CN": "献给破晓的失控",
+      "en": "Unraveled for Daybreak",
+      "jp": "荒れ狂う暁の空"
     },
     "phaseLabel": "上半",
     "phaseIndex": 1,
@@ -856,9 +856,9 @@ var CANONICAL_VERSIONS = [
     "end": "2026-04-21T15:00:00+08:00",
     "permanent": false,
     "title": {
-      "zh-CN": "??????",
-      "en": "??????",
-      "jp": "??????"
+      "zh-CN": "献给破晓的失控",
+      "en": "Unraveled for Daybreak",
+      "jp": "荒れ狂う暁の空"
     },
     "phaseLabel": "下半",
     "phaseIndex": 2,
