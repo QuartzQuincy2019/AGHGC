@@ -14,6 +14,13 @@ var test_SpecialVersion;
 
 E_M3_Input.addEventListener("input", () => {
     var getValue = E_M3_Input.value;
+    // 带时间的输入：`YYYY-MM-DD HH:mm[:ss]`，按绝对时刻查询
+    const dateTimeMatch = getValue.trim().match(/^(\d{4}-\d{1,2}-\d{1,2})[ T](\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+    if (dateTimeMatch) {
+        E_M3_Result.innerHTML = "";
+        startM3DateTimeCalculation(getValue.trim());
+        return;
+    }
     getValue = getValue.replaceAll(/#/g, "@")
         .replaceAll(/(^v)/g, "")
         .replaceAll(/\s+/g, "@")
@@ -34,14 +41,14 @@ E_M3_Input.addEventListener("input", () => {
 })
 function startM3Calculation(getValue) {
     var vm = new VersionManager();
-    const err = "<span class='BoldRed'>该版本不在程序数据库内，或不存在此版本。</span>";
-    const d1 = "查询到的版本：<span class='EmphasisBlue'>";
+    const err = "<span class='BoldRed'>" + t("m3VersionNotFound") + "</span>";
+    const d1 = t("m3QueriedVersion") + "<span class='EmphasisBlue'>";
     const d2 = "</span><br>";
     if (test_Date == 0) {
         console.log(getValue);
         var foundVersion = vm.detectStage(dateStringToMJD(getValue), Object.values(NORMAL_VERSIONS))[0];
         if (foundVersion) {
-            E_M3_Result.innerHTML += d1 + foundVersion.durationCode + "&nbsp;&nbsp;&nbsp;" + foundVersion.versionTitle[LANGUAGE] + d2;
+            E_M3_Result.innerHTML += d1 + foundVersion.durationCode + "&nbsp;&nbsp;" + phaseText(foundVersion.phaseIndex, foundVersion.phaseCount) + "&nbsp;&nbsp;" + localizedTitle(foundVersion) + d2;
             presentVersionSups(foundVersion);
             presentVersionWith(foundVersion.dateStart, foundVersion.lastDate);
         } else {
@@ -52,7 +59,7 @@ function startM3Calculation(getValue) {
     if (test_Version == 0) {
         var foundVersion = VERSIONS_SET[getValue];
         if (foundVersion) {
-            E_M3_Result.innerHTML += d1 + foundVersion.durationCode + "&nbsp;&nbsp;&nbsp;" + foundVersion.versionTitle[LANGUAGE] + d2;
+            E_M3_Result.innerHTML += d1 + foundVersion.durationCode + "&nbsp;&nbsp;" + phaseText(foundVersion.phaseIndex, foundVersion.phaseCount) + "&nbsp;&nbsp;" + localizedTitle(foundVersion) + d2;
             presentVersionSups(foundVersion);
             presentVersionWith(foundVersion.dateStart, foundVersion.lastDate);
         } else {
@@ -65,7 +72,7 @@ function startM3Calculation(getValue) {
         var foundVersion = VERSIONS_SET[OFFICIAL_VERSIONS_KEYS[currentCodeIndex - test_SpecialVersion]];
         // console.log(currentCodeIndex + test_SpecialVersion);
         if (foundVersion) {
-            E_M3_Result.innerHTML += d1 + foundVersion.durationCode + "&nbsp;&nbsp;&nbsp;" + foundVersion.versionTitle[LANGUAGE] + d2;
+            E_M3_Result.innerHTML += d1 + foundVersion.durationCode + "&nbsp;&nbsp;" + phaseText(foundVersion.phaseIndex, foundVersion.phaseCount) + "&nbsp;&nbsp;" + localizedTitle(foundVersion) + d2;
             presentVersionSups(foundVersion);
             presentVersionWith(foundVersion.dateStart, foundVersion.lastDate);
         } else {
@@ -82,27 +89,71 @@ function presentVersionSups(foundVersion) {
     var str2 = "";
     if (sups[0].length > 0) {
         for (var i = 0; i < sups[0].length; i++) {
-            str1 += findItem(sups[0][i]).fullName[LANGUAGE] + "&nbsp;&nbsp;&nbsp;&nbsp;";
+            str1 += localizedName(findItem(sups[0][i])) + "&nbsp;&nbsp;&nbsp;&nbsp;";
         }
-        E_M3_Result.innerHTML += "该版本UP五星角色：<span class='EmphasisPurple'>" + str1 + "</span><br>";
+        E_M3_Result.innerHTML += t("m3UpCharacters") + "<span class='EmphasisPurple'>" + str1 + "</span><br>";
     }
     if (sups[1].length > 0) {
         for (var i = 0; i < sups[1].length; i++) {
-            str2 += findItem(sups[1][i]).fullName[LANGUAGE] + "&nbsp;&nbsp;&nbsp;&nbsp;";
+            str2 += localizedName(findItem(sups[1][i])) + "&nbsp;&nbsp;&nbsp;&nbsp;";
         }
-        E_M3_Result.innerHTML += "该版本UP五星光锥：<span class='EmphasisPurple'>" + str2 + "</span><br>";
+        E_M3_Result.innerHTML += t("m3UpLightcones") + "<span class='EmphasisPurple'>" + str2 + "</span><br>";
     }
 }
 
 
 function presentVersionWith(dateStart, dateEnd) {
     if (ofPeriod(TODAY, dateStart, dateEnd) == 1) {
-        E_M3_Result.innerHTML += "该版本已过去<span class='EmphasisBlue'>" + (TODAY - dateEnd) + "</span>天。（" + MJDToDateString(dateStart) + " ~ " + MJDToDateString(dateEnd) + "）";
+        E_M3_Result.innerHTML += t("m3VersionPast", {days: TODAY - dateEnd, range: MJDToDateString(dateStart) + " ~ " + MJDToDateString(dateEnd)});
     }
     if (ofPeriod(TODAY, dateStart, dateEnd) == 0) {
-        E_M3_Result.innerHTML += "该版本已开始" + (TODAY - dateStart) + "天，还有<span class='EmphasisBlue'>" + (dateEnd - TODAY) + "</span>天结束。";
+        E_M3_Result.innerHTML += t("m3VersionOngoing", {started: TODAY - dateStart, left: dateEnd - TODAY});
     }
     if (ofPeriod(TODAY, dateStart, dateEnd) == -1) {
-        E_M3_Result.innerHTML += "距离该版本还有<span class='EmphasisBlue'>" + (dateStart - TODAY) + "</span>天。（" + MJDToDateString(dateStart) + " ~ " + MJDToDateString(dateEnd) + "）";
+        E_M3_Result.innerHTML += t("m3VersionFuture", {days: dateStart - TODAY, range: MJDToDateString(dateStart) + " ~ " + MJDToDateString(dateEnd)});
+    }
+}
+
+/**
+ * 按绝对时间查询版本/期间。
+ * @param {string} value - `YYYY-MM-DD HH:mm[:ss]`
+ */
+function startM3DateTimeCalculation(value) {
+    const target = parseDateTimeString(value);
+    if (!target) {
+        E_M3_Result.innerHTML = "<span class='BoldRed'>" + t("m3InvalidTime") + "</span>";
+        return;
+    }
+    const vm = new VersionManager();
+    const targetMs = target.getTime();
+    const foundVersion = vm.detectStageByTime(targetMs, Object.values(NORMAL_VERSIONS))[0];
+    if (!foundVersion) {
+        E_M3_Result.innerHTML = "<span class='BoldRed'>" + t("m3TimeNotCovered") + "</span>";
+        return;
+    }
+    E_M3_Result.innerHTML += t("m3QueriedTime") + ": <span class='EmphasisBlue'>" + formatServerDateTime(target, false)
+        + "</span> (UTC+8)<br>";
+    E_M3_Result.innerHTML += t("m3QueriedVersion") + " <span class='EmphasisBlue'>"
+        + foundVersion.durationCode + "</span>&nbsp;&nbsp;" + phaseText(foundVersion.phaseIndex, foundVersion.phaseCount) + "&nbsp;&nbsp;" + localizedTitle(foundVersion) + "<br>";
+    presentVersionSups(foundVersion);
+    presentVersionWithTime(foundVersion, targetMs);
+}
+
+/**
+ * 输出时间查询对应的期间起止与剩余时间。
+ * @param {Version} version
+ * @param {number} targetMs
+ */
+function presentVersionWithTime(version, targetMs) {
+    const startMs = version.startDateTime.getTime();
+    const endMs = version.endDateTime.getTime();
+    const range = version.startTimeString + " ~ " + version.endTimeString + " (UTC+8)"
+        + (version.hasExactTime ? "" : " [date-level]");
+    if (targetMs < startMs) {
+        E_M3_Result.innerHTML += t("m3RangeStarted", {time: formatCountdown(startMs - targetMs), range: range});
+    } else if (targetMs > endMs) {
+        E_M3_Result.innerHTML += t("m3RangeEnded", {time: formatCountdown(targetMs - endMs), range: range});
+    } else {
+        E_M3_Result.innerHTML += t("m3RangeOngoing", {time: formatCountdown(endMs - targetMs), range: range});
     }
 }

@@ -57,7 +57,7 @@ function fillItemArea(classificationObj, itemArea) {
         for (let j = 0; j < classificationObj.classified[i].content.length; j++) {//对每个类的每个元素处理
             const thisItem = findItem(classificationObj.classified[i].content[j]);
             let gridItem = document.createElement('div');
-            gridItem.title = thisItem.fullName[LANGUAGE] + " (" + lang[LANGUAGE]._Path[thisItem.path] + ")";
+            gridItem.title = localizedName(thisItem) + " (" + lang[LANGUAGE]._Path[thisItem.path] + ")";
             gridItem.classList.add('SidebarItem');
             gridItem.onclick = () => {
                 _IGE_Status.selectedItemCode = thisItem.code;
@@ -92,4 +92,13 @@ function sidebarCharacterReclassify() {
     let select = document.getElementById("CharacterReclassify");
     let classification = select.value;
     fillItemArea(classifyCharacters(classification), E_IGE_Sidebar_Characters);
+}
+
+// 默认展示第一个可查询角色，避免初始页面只显示占位内容
+{
+    const firstCode = CHARACTER_CODES.filter(code => code !== "c000" && code !== "c001")[0];
+    if (firstCode) {
+        _IGE_Status.selectedItemCode = firstCode;
+        switchPage(firstCode);
+    }
 }

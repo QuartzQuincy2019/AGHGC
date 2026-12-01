@@ -6,21 +6,13 @@ var E_IGE_Sidebar_Characters = document.getElementById('IGE_Sidebar_Characters')
 var E_IGE_Sidebar_Lightcones = document.getElementById('IGE_Sidebar_Lightcones');
 
 var E_IGE_Title = document.getElementById('IGE_Title');
-var E_IGE_Illustration = document.getElementById('IGE_Illustration');
 var E_IGE_Frequency = document.getElementById('IGE_Frequency');
 var E_IGE_Frequency_Detail = document.getElementById('IGE_Frequency_Detail');
-var E_IGE_Illustration_Caption = document.getElementById('IGE_Illustration_Caption');
 var E_IGE_ExclusiveLc = document.getElementById('IGE_ExclusiveLc');
 var E_IGE_EnglishName = document.getElementById('IGE_EnglishName');
 var E_IGE_Path = document.getElementById('IGE_Path');
 var E_IGE_InnerCode = document.getElementById('IGE_InnerCode');
 var E_IGE_Timer = document.getElementById('IGE_Timer');
-
-var E_IGE_Title_Media = document.getElementById("IGE_Title_Media");
-var E_IGE_OtherMedia = document.getElementById("IGE_OtherMedia");
-var E_IGE_Profile = document.getElementById('IGE_Profile');
-var E_IGE_Splash = document.getElementById("IGE_Splash");
-var E_IGE_Portrait = document.getElementById('IGE_Portrait');
 
 var _IGE_Status = {
     selectedItemCode: null
@@ -31,7 +23,7 @@ function calculateRerun() {
     for (itemCode of ALL_ITEM_CODES.toRemoved("c000").toRemoved("c001").toRemoved("marH").toRemoved("l000000")) {
         var targetPool = null;
         for (pool in TOTAL_EVENT_WARPS) {
-            if (TOTAL_EVENT_WARPS[pool].contents()[0][0] == itemCode || TOTAL_EVENT_WARPS[pool].contents()[2].includes(itemCode)) {
+            if (TOTAL_EVENT_WARPS[pool].supCodes().includes(itemCode) || TOTAL_EVENT_WARPS[pool].contents()[2].includes(itemCode)) {
                 targetPool = TOTAL_EVENT_WARPS[pool];//最近一次卡池
                 break;
             }
@@ -61,7 +53,7 @@ function calculateRerun() {
 function generateItemButton(item) {
     var div = document.createElement('div');
     div.classList.add('SidebarItem', 'InlineItem');
-    div.title = item.fullName[LANGUAGE];
+    div.title = localizedName(item);
     if (item.star == 4) div.classList.add("Star4Item");
     if (item.star == 5) div.classList.add("Star5Item");
     let img = document.createElement('img');
@@ -86,8 +78,6 @@ function generateItemButton(item) {
 function switchPage(code) {
     //清空显示
     E_IGE_ExclusiveLc.innerHTML = "";
-    //大图区域
-    E_IGE_Illustration_Caption.innerText = "";
     E_IGE_Path.innerText = "";
     E_IGE_InnerCode.innerText = "";
     E_IGE_EnglishName.innerText = "";
@@ -95,106 +85,87 @@ function switchPage(code) {
     E_IGE_Frequency.innerText = "";
     E_IGE_Timer.innerHTML = "";
     E_IGE_Frequency_Detail.innerHTML = "";
-    //媒体区域
-    E_IGE_Title_Media.innerText = "";
-    E_IGE_Profile.src = "";
-    E_IGE_Portrait.src = "";
-    E_IGE_Splash.src = "";
-    E_IGE_OtherMedia.innerHTML = "";
     //填充显示
     let item = findItem(code);
     if (isCharacter(item)) {
         E_IGE_Path.innerText = lang[LANGUAGE]._Path[item.path] + " - " + lang[LANGUAGE]._CombatType[item.combatType];
-        E_IGE_Portrait.src = item.portrait;
-        checkImageExists(E_IGE_Portrait.src, (exists) => {
-            if (!exists) {
-                E_IGE_Portrait.style.display = "none";
-            } else {
-                E_IGE_Portrait.style.display = "inline-block";
-            }
-        });
-        if (item.params.miscellaneousMedia) {
-            for (const mediaItem of item.params.miscellaneousMedia) {
-                let img = document.createElement("img");
-                img.classList.add("MediaImg");
-                img.src = mediaItem;
-                img.alt = "Additional Media of " + item.fullName[LANGUAGE];
-                img.title = "Additional Media of " + item.fullName[LANGUAGE];
-                E_IGE_OtherMedia.appendChild(img);
-            }
-        }
-        E_IGE_Splash.src = item.artwork;
         if (item.star == 5) {
             if (item.params.exclusiveLc) {
                 let exclusiveLc = findItem(item.params.exclusiveLc);
-                E_IGE_ExclusiveLc.innerHTML += lang[LANGUAGE].exclusive_lc + ": <span class='BoldBlue'>" + exclusiveLc.fullName[LANGUAGE] + "</span>";
+                E_IGE_ExclusiveLc.innerHTML += lang[LANGUAGE].exclusive_lc + ": <span class='BoldBlue'>" + localizedName(exclusiveLc) + "</span>";
                 E_IGE_ExclusiveLc.appendChild(generateItemButton(exclusiveLc));
             }
         }
-        E_IGE_Profile.src = item.profile;
-        checkImageExists(E_IGE_Profile.src, (exists) => {
-            if (!exists) {
-                E_IGE_Profile.style.display = "none";
-            } else {
-                E_IGE_Profile.style.display = "inline-block";
-            }
-        });
-        E_IGE_Title_Media.innerHTML = lang[LANGUAGE].media;
     }
     if (isLightcone(item)) {
         E_IGE_Path.innerText = lang[LANGUAGE]._Path[item.path];
         if (item.star == 5) {
             let exclusiveCh = findItem(findExclusiveCharacterCode(item.code));
             if (exclusiveCh != null) {
-                E_IGE_ExclusiveLc.innerHTML += lang[LANGUAGE].exclusive_ch + ": <span class='BoldBlue'>" + exclusiveCh.fullName[LANGUAGE] + "</span>";
+                E_IGE_ExclusiveLc.innerHTML += lang[LANGUAGE].exclusive_ch + ": <span class='BoldBlue'>" + localizedName(exclusiveCh) + "</span>";
                 E_IGE_ExclusiveLc.appendChild(generateItemButton(exclusiveCh));
             }
         }
     }
     var pools = [];
     for (pool in TOTAL_EVENT_WARPS) {
-        if (TOTAL_EVENT_WARPS[pool].contents()[0][0] == code || TOTAL_EVENT_WARPS[pool].contents()[2].includes(code)) {
+        if (TOTAL_EVENT_WARPS[pool].supCodes().includes(code) || TOTAL_EVENT_WARPS[pool].contents()[2].includes(code)) {
             pools.push(TOTAL_EVENT_WARPS[pool]);
         }
     }
+    // 先看最新卡池，避免历史上已结束的复刻抢先显示“上次复刻”。
+    pools.sort((a, b) => b.getStartDateTime().getTime() - a.getStartDateTime().getTime());
     for (var i = 0; i < pools.length; i++) {
         let li = document.createElement("div");
         li.innerHTML += "&nbsp;[" + (i + 1) + "]<br>";
         li.innerHTML += pools[i].getInfo();
         li.innerHTML += "<br>";
-        li.appendChild(generateItemButton(findItem(pools[i].contents()[0][0])));
-        li.appendChild(generateItemButton(findItem(pools[i].contents()[2][0])));
-        li.appendChild(generateItemButton(findItem(pools[i].contents()[2][1])));
-        li.appendChild(generateItemButton(findItem(pools[i].contents()[2][2])));
+        for (const supCode of pools[i].supCodes()) {
+            li.appendChild(generateItemButton(findItem(supCode)));
+        }
+        for (const rupCode of pools[i].contents()[2]) {
+            li.appendChild(generateItemButton(findItem(rupCode)));
+        }
         E_IGE_Frequency_Detail.append(li);
     }
     if (pools.length > 0) {
+        const nowMs = Date.now();
         for (pool of pools) {
             if (pool.code == "C3_4_A-1" || pool.code == "C3_4_A-2" || pool.code == "L3_4_A-1" || pool.code == "L3_4_A-2") {
                 continue;
             }
-            if (ofPeriod(TODAY, pool.getFirstDateMjd(), pool.getLastDateMjd()) == 0) {
-                E_IGE_Timer.innerHTML = "<span class='BoldBlue'>" + lang[LANGUAGE].ige_currentlyRerunning + "</span>";
+            const startMs = pool.getStartDateTime().getTime();
+            const endMs = pool.getEndDateTime().getTime();
+            if (pool.permanent || (VERSIONS_SET[pool.versionInfo] && VERSIONS_SET[pool.versionInfo].isPermanent)) {
+                if (nowMs >= startMs) {
+                    E_IGE_Timer.innerHTML = "<span class='BoldBlue'>" + lang[LANGUAGE].ige_currentlyRerunning + "</span> · " + t("permanent");
+                } else {
+                    E_IGE_Timer.innerHTML = t("startsIn") + " " + formatCountdown(startMs - nowMs);
+                }
                 break;
             }
-            if (ofPeriod(TODAY, pool.getFirstDateMjd(), pool.getLastDateMjd()) == 1) {//今天在结束日期之后
-                let diff = TODAY - pool.getLastDateMjd();
+            if (nowMs >= startMs && nowMs <= endMs) {
+                E_IGE_Timer.innerHTML = "<span class='BoldBlue'>" + lang[LANGUAGE].ige_currentlyRerunning + "</span>"
+                    + " · " + t("endsIn") + " " + formatCountdown(endMs - nowMs);
+                break;
+            }
+            if (nowMs > endMs) {//今天在结束日期之后
+                let diff = Math.floor((nowMs - endMs) / MS_PER_DAY);
                 //上次复刻天数
                 E_IGE_Timer.innerHTML = lang[LANGUAGE].lastRerun + ": <span class='BoldBlue'>" + diff + "</span> " + lang[LANGUAGE].daysAgo;
                 break;
             }
-            if (ofPeriod(TODAY, pool.getFirstDateMjd(), pool.getLastDateMjd()) == -1) {
-                E_IGE_Timer.innerHTML = "";
+            if (nowMs < startMs) {
+                E_IGE_Timer.innerHTML = t("startsIn") + " " + formatCountdown(startMs - nowMs);
                 break;
             }
         }
     }
     E_IGE_Frequency.innerText = lang[LANGUAGE].ige_frequency + ": " + pools.length;
-    E_IGE_Title.innerText = item.fullName[LANGUAGE];
-    E_IGE_Illustration.src = item.artwork;
-    E_IGE_Illustration_Caption.innerText = item.fullName[LANGUAGE];
+    E_IGE_Title.innerText = localizedName(item);
     E_IGE_EnglishName.innerText = item.fullName["en"];
     E_IGE_InnerCode.innerText = item.code;
+    E_IGE_InnerCode.dataset.label = t("codeInAghgc");
 }
 
 function classifyCharacters(mode) {
@@ -262,15 +233,15 @@ function classifyLightcones(mode) {
 }
 
 function switchIgeLanguage() {
-    if (LANGUAGE == "zh-CN") {
-        LANGUAGE = "en"
-    } else if (LANGUAGE == "en") {
+    if (LANGUAGE == "en") {
         LANGUAGE = "jp";
     } else if (LANGUAGE == "jp") {
         LANGUAGE = "zh-CN";
+    } else {
+        LANGUAGE = "en";
     }
     sidebarCharacterReclassify();
     fillItemArea(classifyLightcones("_Path"), E_IGE_Sidebar_Lightcones);
     let code = _IGE_Status.selectedItemCode;
-    switchPage(code);
+    if (code != null) switchPage(code);
 }

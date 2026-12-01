@@ -4,19 +4,22 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>AGHGC - Infographic Encyclopedia</title>
+    <title>AGHGC - Pool Data Inquiry</title>
     <script src="./js/plugins/mjd.js"></script>
     <script src="./js/settings.js"></script>
     <script src="./js/core.js"></script>
     <script src="./js/lang.js"></script>
+    <script src="./js/i18n.js"></script>
+    <script src="./js/canonical-data.js"></script>
     <script src="./js/version.js"></script>
     <script src="./js/pool.js"></script>
     <script src="./js/database.js"></script>
     <link rel="stylesheet" href=".\css\ige.css">
     <link rel="stylesheet" href=".\css\l.css">
     <script>
-        console.log("IGE - Infographic Encyclopedia");
+        console.log("IGE - Pool Data Inquiry");
         console.log("创建日期：2025年10月3日");
+        console.log("2026年12月1日：停止维护 IGE 独占图片资源，仅保留卡池数据查询。");
     </script>
 </head>
 
@@ -24,7 +27,7 @@
     <div id="SideBarButton"></div>
     <div id="IGE_Container">
         <div id="SideBar">
-            <h3>卡池图鉴 - Infographic Encyclopedia</h3>
+            <h3>卡池数据查询 - Pool Data Inquiry</h3>
             <p>角色项目 - Character Items</p>
             <select title="角色重排" id="CharacterReclassify" onchange="sidebarCharacterReclassify()">
                 <option value="_Party">按阵营分类</option>
@@ -37,33 +40,35 @@
             <hr>
             <p>光锥项目 - Lightcone Items</p>
             <div class="ItemArea" id="IGE_Sidebar_Lightcones"></div>
+            <p id="IGE_Sidebar_Notice">IGE 已停止维护独占图片资源，现仅提供卡池数据查询。</p>
         </div>
         <div id="Information">
+            <div id="IGE_Notice">
+                <p class="NoticeTitle">维护公告 · 2026-12-01</p>
+                <p>自即日起，IGE 停止维护全部 IGE 独占图片资源：角色立绘 <code>img/aC/</code>、光锥立绘 <code>img/aL/</code>、
+                    透明立绘 <code>img/port/</code>、特殊头像 <code>img/prof5/</code> 与媒体壁纸 <code>img/media/</code>。上述目录及图片已从当前版本中移除。</p>
+                <p>IGE 仅保留卡池数据查询功能：角色与光锥分类、专属光锥与对应角色、卡池记录、复刻次数与上次复刻时间。</p>
+                <p>AGHGC 主页不受影响：抽卡模拟与概率计算仍在使用的 40×40 头像、74×74 光锥图标及属性/命途小图标均保留。</p>
+            </div>
             <div id="IGE_Title">标题</div>
             <hr>
             <hr>
-            <div id="IGE_IllustrationArea">
-                <div id="IGE_Illustration_Caption"></div>
-                <img id="IGE_Illustration" src="" alt="插图不存在或未加载">
+            <div id="IGE_DataCard">
                 <div id="IGE_EnglishName" class="Elegant"></div>
                 <div id="IGE_Path" class="Elegant"></div>
                 <div id="IGE_InnerCode" class="IID"></div>
             </div>
             <div class="SubmitButton ArtisticButton1"><a href="./AGHGC.html" target="_self">返回主页</a></div>
-            <div class="SubmitButton ArtisticButton1" onclick="switchIgeLanguage();sidebarCharacterReclassify();">切换界面语言
-            </div>
+            <select id="LanguageSelect" onchange="setLanguage(this.value)" aria-label="Language" style="padding:8px 12px;border:2px solid #000;background:#fff;font:inherit;">
+                <option value="en">English</option>
+                <option value="zh-CN">简体中文</option>
+                <option value="jp">日本語</option>
+            </select>
             <h2 class="ige_subtitle"></h2>
             <div id="IGE_ExclusiveLc"></div>
             <h2 id="IGE_Frequency" class="ige_subtitle"></h2>
             <div id="IGE_Timer"></div>
             <div id="IGE_Frequency_Detail"></div>
-            <h2 class="ige_subtitle" id="IGE_Title_Media"></h2>
-            <div id="IGE_MediaArea">
-                <img id="IGE_Profile" class="MediaImg" src="" alt="">
-                <img id="IGE_Splash" class="MediaImg" src="" alt="">
-                <img id="IGE_Portrait" class="MediaImg" src="" alt="">
-                <div id="IGE_OtherMedia"></div>
-            </div>
         </div>
     </div>
     <script src="./js/ige/ige.js"></script>

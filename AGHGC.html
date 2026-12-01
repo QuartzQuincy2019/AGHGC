@@ -9,6 +9,8 @@
     <script src="./js/settings.js"></script>
     <script src="./js/core.js"></script>
     <script src="./js/lang.js"></script>
+    <script src="./js/i18n.js"></script>
+    <script src="./js/canonical-data.js"></script>
     <script src="./js/version.js"></script>
     <script src="./js/pool.js"></script>
     <script src="./js/database.js"></script>
@@ -21,20 +23,29 @@
 <body>
     <h1>Augmented Graphic HSR Gacha Calculator - AGHGC</h1>
     <h3>《崩坏：星穹铁道》抽卡计算器</h3>
-    <h3>v2.4.14</h3>
+    <h3>v3.0.0</h3>
     <p>目前支持部分角色和光锥卡池。其他卡池将于后续版本更新。受fandom更新频率影响，部分图片可能处于缺失状态。</p>
     <div class="SubmitButton ArtisticButton1"><a href="./IGE.html" target="_self">前往卡池图鉴(IGE)</a></div>
-    <div class="SubmitButton ArtisticButton1" onclick="switchLanguage();">切换数据库语言</div>
+    <select id="LanguageSelect" onchange="setLanguage(this.value)" aria-label="Language" style="padding:8px 12px;border:2px solid #000;background:#fff;font:inherit;">
+        <option value="en">English</option>
+        <option value="zh-CN">简体中文</option>
+        <option value="jp">日本語</option>
+    </select>
+    <p class="CenteredText">IGE 已于 2026-12-01 停止维护独占图片资源，现仅保留卡池数据查询。</p>
     <div class="module">
         <h2>当前卡池信息 - Current Pool Status</h2>
-        <p>当前版本阶段（@1表示上半，@2表示下半，@3表示第三期）：<span id="VersionDisplayer" class="BoldBlue"></span></p>
-        <p>当前Up角色：<span id="CurrentSupCharacters"></span></p>
-        <p>当前Up光锥：<span id="CurrentSupLightcones"></span></p>
+        <p>服务器时间（UTC+8）/ Server time: <span id="ServerTimeDisplayer" class="BoldBlue"></span></p>
+        <p>当前版本阶段 / Current phase:
+            <span id="VersionDisplayer" class="BoldBlue"></span><span id="VersionTimeDisplayer" class="BoldPurple"></span>
+        </p>
+        <p id="VersionCountdown" class="BoldYellow"></p>
+        <p>当前Up角色 / Featured 5★ characters: <span id="CurrentSupCharacters"></span></p>
+        <p>当前Up光锥 / Featured 5★ Light Cones: <span id="CurrentSupLightcones"></span></p>
     </div>
     <div id="AdvFilterArea" class="module">
         <h2>卡池筛选和选择 - Pool Filter & Pool Selection</h2>
         <p id="DisplayerPoolQuantity"></p>
-        <p>持续整个大版本的卡池，如持续整个3.7版本的昔涟卡池和4.0版本的爻光卡池，被本程序分成上、下半两个卡池。</p>
+        <p>持续整个大版本的卡池只记录一条，并按时间关联到对应阶段（上半/下半或第几期）。</p>
         <p>为方便卡池搜索，此功能通过用户提供卡池关键词来实现卡池搜索。</p>
         <p>网页全局通用该功能，并列关键词间以1个空格分隔，筛选出的卡池同时满足所给予的所有关键词。</p>
         <p><span
@@ -128,7 +139,7 @@
             <p><span class="BoldBlue">版本日期查询</span></p>
             <p>在文本框中输入完整日期(如"2025-02-01"，<span class="BoldRed">一定要补0</span>)可查询对应版本；输入版本则查询对应日期。
                 <br>输入n个“+”则可查询<span class="BoldPurple">n个半版本之后的信息</span>，n个“-”则相反。
-                <br>查询到的结果中，<span class="BoldPurple">@1表示第一期卡池，@2表示第二期卡池，@3表示第三期卡池</span>。
+                <br>查询到的结果中，<span class="BoldPurple">两期版本显示上半/下半，多于两期显示第1/2/3期</span>。
                 <br>未来的版本信息按照每期卡池持续21天推算，仅供参考，实际情况可能有所不同。
             </p>
             <p id="M3_E_Today"></p>
@@ -138,43 +149,35 @@
         </div>
     </div>
 
-    <!--
-    <div class="module">
-        <h2>复合概率模块 - Complex Frequency Simulation</h2>
-        <p class="BoldRed">模块四尚未开发完成。<br>目前此模块概率误差极大(±15%)，切不可作为参考。</p>
-        <p>投入固定的抽数，按照某个抽卡策略，抽取到“C+L”的概率。</p>
-        <p>囿于程序限制，本模块无法计算准确概率。以下所有的结果都是经过蒙特卡洛模拟得出的。</p>
+    <div class="module" id="M4_Module">
+        <h2>Complex Probability (M4)</h2>
+        <p>Exact joint probability for a character target and a signature Light Cone target.</p>
+        <p class="BoldYellow">m = eidolons (m=0 means 1 character copy); n = signature Light Cone copies (n=0 means no Light Cone). 4★ and collaboration banners are excluded.</p>
+        <p class="BoldYellow">1 pull = 160 Stellar Jade = 16 RMB. Expected pulls, median and percentiles are conditional on success.</p>
         <div class="group">
-            <p class="BoldBlue">抽取目标</p>
-            <p>角色个数<input id="M4_C_Qty_Input" title="Quantity" type="number" min="1" max="7" value="1"></p>
-            <p>光锥个数<input id="M4_L_Qty_Input" title="Quantity" type="number" min="0" max="6" value="0"></p>
-            <p class="BoldBlue">角色卡池</p>
-            <p>是否5星大保底（是：1；否：0）<input id="M4_C_5G_Input" title="Is Guaranteed" type="number" min="0" max="1" value="0">
-            </p>
-            <p>已多少抽未出5星（若上一抽是5星，则为0，以此类推）<input id="M4_C_Count_Input" title="SCount Input" type="number" min="0"
-                    max="89" value="0"></p>
-            <p class="BoldBlue">光锥卡池</p>
-            <p>是否5星大保底（是：1；否：0）<input id="M4_L_5G_Input" title="Is Guaranteed" type="number" min="0" max="1" value="0">
-            </p>
-            <p>已多少抽未出5星（若上一抽是5星，则为0，以此类推）<input id="M4_L_Count_Input" title="SCount Input" type="number" min="0"
-                    max="79" value="0"></p>
-            <p class="BoldBlue">抽取策略</p>
-            <ol>
-                <li>先角色后光锥</li>
-                <li>先光锥后角色</li>
-                <li style="text-decoration: line-through;">一角色一光锥</li>
-                <li style="text-decoration: line-through;">一光锥一角色</li>
-            </ol>
-            <p>选择抽取策略：<input id="M4_Strategy_Input" title="Strategy" type="number" min="1" max="4" value="1"></p>
-            <p class="BoldBlue">投入抽数</p>
-            <p>投入总抽数：<input id="M4_Investment" class="KeyNumberInput" title="Invested Pulls" type="number" min="1"
-                    max="1800" value="0"></p>
-            <div class="SubmitButton ArtisticButton1" onclick="executeM4();">开始模拟</div>
-            </form>
+            <p class="BoldBlue">Target</p>
+            <p><label>Character eidolons m: <input id="M4_M_Input" type="number" min="0" max="99" value="0"></label></p>
+            <p><label>Signature Light Cone copies n: <input id="M4_N_Input" type="number" min="0" max="99" value="1"></label></p>
+            <p class="BoldBlue">Current character state</p>
+            <p><label>Character 5★ pity: <input id="M4_C_Pity_Input" type="number" min="0" max="89" value="0"></label></p>
+            <p><label>Character guaranteed: <select id="M4_C_Guar_Input"><option value="0">No</option><option value="1">Yes</option></select></label></p>
+            <p class="BoldBlue">Current Light Cone state</p>
+            <p><label>Light Cone 5★ pity: <input id="M4_L_Pity_Input" type="number" min="0" max="79" value="0"></label></p>
+            <p><label>Light Cone guaranteed: <select id="M4_L_Guar_Input"><option value="0">No</option><option value="1">Yes</option></select></label></p>
+            <p class="BoldBlue">Budget</p>
+            <p><label>Total pulls: <input id="M4_Investment" class="KeyNumberInput" type="number" min="0" max="10000" value="180"></label></p>
+            <p class="BoldBlue">Strategy</p>
+            <p><label>Strategy: <select id="M4_Strategy_Input">
+                <option value="cfirst">Character first</option>
+                <option value="lfirst">Light Cone first</option>
+                <option value="reserve-c">Reserve X pulls for character</option>
+                <option value="reserve-l">Reserve X pulls for Light Cone</option>
+            </select></label></p>
+            <p><label>Reserve X pulls: <input id="M4_Reserve_Input" type="number" min="0" max="10000" value="60" disabled></label></p>
+            <div class="SubmitButton ArtisticButton1" onclick="executeM4();">Calculate</div>
         </div>
         <div id="M4_Result"></div>
     </div>
--->
     <script src="./js/warp.js"></script>
     <script src="./js/display.js"></script>
     <script src="./js/prob.js"></script>

@@ -75,34 +75,80 @@ document.getElementById("E_MAX_ALLOWED_PULLS").innerHTML = MAX_ALLOWED_PULLS;
 E_Form_PullInput.setAttribute('max', MAX_ALLOWED_PULLS);
 
 
-//写入今日
+// 写入当前版本与时间
+var E_VersionDisplayer = document.getElementById("VersionDisplayer");
+var E_VersionTimeDisplayer = document.getElementById("VersionTimeDisplayer");
+var E_VersionCountdown = document.getElementById("VersionCountdown");
+var E_ServerTimeDisplayer = document.getElementById("ServerTimeDisplayer");
+var thisVersion = null;
 {
     let vm = new VersionManager();
-    /**
-     * 今天对应的版本对象实例
-     */
-    var thisVersion = vm.detectStage(TODAY, Object.values(NORMAL_VERSIONS))[0];
-    document.getElementById("VersionDisplayer").innerHTML = thisVersion.durationCode + "&nbsp;&nbsp;";
+    var allVersions = Object.values(NORMAL_VERSIONS);
+    var nowMs = Date.now();
+    thisVersion = vm.detectStageByTime(nowMs, allVersions)[0]
+        || vm.detectStage(TODAY, allVersions)[0];
+    if (thisVersion) {
+        E_VersionDisplayer.innerHTML = thisVersion.mainVersion + " " + phaseText(thisVersion.phaseIndex, thisVersion.phaseCount) + " <span class='BoldBlue'>(" + thisVersion.durationCode + ")</span>";
+        if (E_VersionTimeDisplayer) {
+            E_VersionTimeDisplayer.innerHTML = "&nbsp;&nbsp;" + thisVersion.startTimeString + " ~ " + thisVersion.endTimeString
+                + " (UTC+8)" + (thisVersion.hasExactTime ? "" : " [date-level]");
+        }
+    } else {
+        E_VersionDisplayer.innerHTML = "<span class='BoldRed'>" + t("noData") + "</span>";
+    }
 }
 
-document.getElementById("DisplayerPoolQuantity").innerHTML += "本程序记录在内的卡池总数量：<strong>" + Object.keys(TOTAL_EVENT_WARPS).length + "</strong>个。";
+document.getElementById("DisplayerPoolQuantity").innerHTML += t("poolCount") + lang[LANGUAGE].colon + "<strong>" + Object.keys(TOTAL_EVENT_WARPS).length + "</strong>";
 
 
 //当前Up角色和光锥的显示功能
 var E_SPAN_CurrentSupCharacters = document.getElementById("CurrentSupCharacters");
-{
-    let t = getVersionSupCharacters(thisVersion.durationCode);
-    for (var i = 0; i < t.length; i++) {
-        E_SPAN_CurrentSupCharacters.innerHTML += "&nbsp;&nbsp;&nbsp;" + findItem(t[i]).fullName[LANGUAGE] + "&nbsp;&nbsp;&nbsp;";
-    }
-}
 var E_SPAN_CurrentSupLightcones = document.getElementById("CurrentSupLightcones");
-{
-    let t = getVersionSupLightcones(thisVersion.durationCode);
-    for (var i = 0; i < t.length; i++) {
-        E_SPAN_CurrentSupLightcones.innerHTML += "&nbsp;&nbsp;&nbsp;" + findItem(t[i]).fullName[LANGUAGE] + "&nbsp;&nbsp;&nbsp;";
+if (thisVersion) {
+    {
+        let t = getVersionSupCharacters(thisVersion.durationCode);
+        for (var i = 0; i < t.length; i++) {
+            E_SPAN_CurrentSupCharacters.innerHTML += "&nbsp;&nbsp;&nbsp;" + localizedName(findItem(t[i])) + "&nbsp;&nbsp;&nbsp;";
+        }
     }
+    {
+        let t = getVersionSupLightcones(thisVersion.durationCode);
+        for (var i = 0; i < t.length; i++) {
+            E_SPAN_CurrentSupLightcones.innerHTML += "&nbsp;&nbsp;&nbsp;" + localizedName(findItem(t[i])) + "&nbsp;&nbsp;&nbsp;";
+        }
+    }
+} else {
+    E_SPAN_CurrentSupCharacters.innerHTML = "—";
+    E_SPAN_CurrentSupLightcones.innerHTML = "—";
 }
+
+/**
+ * 刷新服务器时钟与当前期间倒计时。
+ * 精确时间来自 canonical-data.js 的 ISO start/end。
+ */
+function refreshServerClock() {
+    if (E_ServerTimeDisplayer) {
+        E_ServerTimeDisplayer.textContent = formatServerDateTime(new Date(), true);
+    }
+    if (!thisVersion) {
+        if (E_VersionCountdown) E_VersionCountdown.textContent = "";
+        return;
+    }
+    const nowMs = Date.now();
+    const startMs = thisVersion.startDateTime.getTime();
+    const endMs = thisVersion.endDateTime.getTime();
+    let text = "";
+    if (nowMs < startMs) {
+        text = t("startsIn") + " " + formatCountdown(startMs - nowMs);
+    } else if (nowMs > endMs) {
+        text = t("ended") + " " + formatCountdown(nowMs - endMs) + " " + t("ago");
+    } else {
+        text = t("endsIn") + " " + formatCountdown(endMs - nowMs);
+    }
+    if (E_VersionCountdown) E_VersionCountdown.textContent = text;
+}
+refreshServerClock();
+setInterval(refreshServerClock, 1000);
 
 /**
  * 刷新第二模块的物品筛选器下拉菜单，前提是OBTAINED_ITEMS有货
@@ -128,7 +174,7 @@ function refreshCFS() {
         var opt = this.document.createElement('option');
         let code = unique[j].element;
         opt.setAttribute('value', code);
-        opt.innerHTML = findItem(code).fullName[LANGUAGE] + "&nbsp;&nbsp;&nbsp;[x" + unique[j].duplication + "]";
+        opt.innerHTML = localizedName(findItem(code)) + "&nbsp;&nbsp;&nbsp;[x" + unique[j].duplication + "]";
         E_Form_CFS.appendChild(opt);
     }
 }
@@ -153,10 +199,17 @@ function modifiedScommonVersionDetection() {
         E_ScommonSelector.style.display = "";
         document.getElementById("ScommonSelector_Inclusion").innerHTML = "";
         document.getElementById("ScommonSelector_Exclusion").innerHTML = "";
+        const available = pool.scommon || [];
+        included_Scommon = included_Scommon.filter(code => available.includes(code));
+        for (const code of available) {
+            if (included_Scommon.length >= 7) break;
+            if (!included_Scommon.includes(code)) included_Scommon.push(code);
+        }
+        excluded_Scommon = available.filter(code => !included_Scommon.includes(code));
         for (var i = 0; i < included_Scommon.length; i++) {
             let member = document.createElement("div");
-            member.innerHTML = findItem(included_Scommon[i]).fullName[LANGUAGE];
-            member.title = "点击可切换该成员位置";
+            member.innerHTML = localizedName(findItem(included_Scommon[i]));
+            member.title = t("clickMember");
             member.classList.add("card");
             member["data-namecode"] = included_Scommon[i];
             member.onclick = function () {
@@ -166,8 +219,8 @@ function modifiedScommonVersionDetection() {
         }
         for (var i = 0; i < excluded_Scommon.length; i++) {
             let member = document.createElement("div");
-            member.innerHTML = findItem(excluded_Scommon[i]).fullName[LANGUAGE];
-            member.title = "点击可切换该成员位置";
+            member.innerHTML = localizedName(findItem(excluded_Scommon[i]));
+            member.title = t("clickMember");
             member.classList.add("card");
             member["data-namecode"] = excluded_Scommon[i];
             member.onclick = function () {
@@ -235,9 +288,16 @@ function refreshPoolSelector(destination) {
         let cod = filteredItemInAWP[j].code;
         opt.setAttribute('value', cod);//'L2_7_4'
         let ver = VERSIONS_SET[TOTAL_EVENT_WARPS[cod].versionInfo];
+        let phase = TOTAL_EVENT_WARPS[cod].phaseLabel || ver.durationCode;
         // console.log(ver)
-        opt.innerHTML = /*"[" + cod + "]*/"(v" + ver.durationCode + ")"+ ver.versionTitle[LANGUAGE] +" - (" + ver.date + ") ------- " + filteredItemInAWP[j].upName;
+        opt.innerHTML = "(" + phase + ") " + localizedTitle(ver) + " - (" + TOTAL_EVENT_WARPS[cod].getStartTimeString() + ") ------- " + filteredItemInAWP[j].upName;
         destination.appendChild(opt);
+    }
+    if (typeof thisVersion !== "undefined" && thisVersion) {
+        const preferred = [...destination.options].find(option =>
+            TOTAL_EVENT_WARPS[option.value] && TOTAL_EVENT_WARPS[option.value].primaryVersion === thisVersion.durationCode
+        );
+        if (preferred) destination.value = preferred.value;
     }
 }
 refreshPoolSelector(E_Form_CharacterPoolInput);
@@ -295,7 +355,7 @@ function translateItemInfo(obj) {
         }
     }
     if (Scommon.includes(obj.rStatus.codeName)) img.classList.add("RecordScommon");
-    img.title = item.fullName[LANGUAGE];
+    img.title = localizedName(item);
     rightDiv.appendChild(upDiv);
     rightDiv.appendChild(element_p);
     record.appendChild(img);
@@ -368,7 +428,7 @@ E_Form_CFS.addEventListener('change', function () {
  */
 function applyAll() {
     if (E_Form_PullInput.value > MAX_ALLOWED_PULLS) {
-        alert("“抽取总次数”大于允许的最大值！");
+        alert(t("confirmTooMany"));
         return -1;
     };
     GLOBAL_WARP_STATUS.initialize();
@@ -425,14 +485,16 @@ function moveInclusion(card) {
 
 E_Form_CharacterPoolInput.addEventListener('change', function () {
     var pool = TOTAL_EVENT_WARPS[E_Form_CharacterPoolInput.value];
-    var txt = findItem(pool.contents()[0][0]).fullName[LANGUAGE];
+    var txt = pool.supCodes().map(code => localizedName(findItem(code))).join(" / ");
     P_Form_STD.innerHTML = '<strong class="BoldBlue">' + txt + ' </strong>X';
-    E_PoolInformer.innerHTML = '<p>当前选择：<span class="BoldBlue">' + txt + '</span>卡池</p>';
+    E_PoolInformer.innerHTML = '<p>' + t("poolSelected") + '<span class="BoldBlue">' + txt + '</span>' + t("poolSuffix") + '</p>';
     E_PreForm_SupTargetDisplay.innerHTML = '<p><span class="BoldBlue">' + txt + '</span> x</p>';
 });
 
-E_PoolInformer.innerHTML = '<p>当前选择：<span class="BoldBlue">' + findItem(TOTAL_EVENT_WARPS[E_Form_CharacterPoolInput.value].contents()[0][0]).fullName[LANGUAGE] + '</span>卡池</p>';
-E_PreForm_SupTargetDisplay.innerHTML = '<p><span class="BoldBlue">' + findItem(TOTAL_EVENT_WARPS[E_Form_CharacterPoolInput.value].contents()[0][0]).fullName[LANGUAGE] + '</span> x</p>';
+var _initialPool = TOTAL_EVENT_WARPS[E_Form_CharacterPoolInput.value];
+var _initialNames = _initialPool ? _initialPool.supCodes().map(code => localizedName(findItem(code))).join(" / ") : "";
+E_PoolInformer.innerHTML = '<p>' + t("poolSelected") + '<span class="BoldBlue">' + _initialNames + '</span>' + t("poolSuffix") + '</p>';
+E_PreForm_SupTargetDisplay.innerHTML = '<p><span class="BoldBlue">' + _initialNames + '</span> x</p>';
 
 
 modifiedScommonVersionDetection();//  这个只能放在最后，否则就会报错。

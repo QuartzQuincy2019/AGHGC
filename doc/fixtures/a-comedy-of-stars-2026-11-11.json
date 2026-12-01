@@ -1,0 +1,40 @@
+{
+  "source": "https://honkai-star-rail.fandom.com/wiki/A_Comedy_of_Stars/2026-11-11",
+  "retrieved": "2026-12-01",
+  "retrieval_method": "search snippet + official/Game8 cross-check (direct fetch blocked in this environment)",
+  "title": "A Comedy of Stars/2026-11-11",
+  "name": "A Comedy of Stars",
+  "name_zh": "愚戏众星",
+  "type": "character",
+  "version": "4.7",
+  "phase": "full-version",
+  "time": {
+    "start": "2026-11-11T11:00:00+08:00",
+    "start_confidence": "confirmed: Fandom {{Warp}} time_start via MediaWiki API",
+    "end": "2026-12-22T15:00:00+08:00",
+    "end_confidence": "confirmed: Fandom {{Warp}} time_end + official HoYoLab 4.7 notice"
+  },
+  "featured5": [
+    {
+      "code": "aha",
+      "name": "Aeon ★ Aha",
+      "aliases": ["Nihilux"],
+      "rarity": 5,
+      "combatType": "Quantum",
+      "path": "Elation"
+    }
+  ],
+  "featured4": ["Asta", "Lynx", "Yukong"],
+  "signature_lightcone": "Upon the First Echo of \"Aha\"",
+  "notes": [
+    "Runs for the entire duration of Version 4.7 instead of the standard half-patch duration.",
+    "Limited character is not available in the Stellar Warp.",
+    "Counted as a Character Event Warp; pity/guarantee carries between Character Event Warps."
+  ],
+  "sources": [
+    "https://honkai-star-rail.fandom.com/wiki/A_Comedy_of_Stars/2026-11-11",
+    "https://game8.co/games/Honkai-Star-Rail/archives/622497",
+    "https://www.hoyolab.com/article/47618004",
+    "https://www.hoyoverse.com/en-us/news/167259"
+  ]
+}

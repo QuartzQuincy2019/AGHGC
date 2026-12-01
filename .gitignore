@@ -1,0 +1,4 @@
+# Local investigation / staging data (not tracked)
+/doc/staging/
+__pycache__/
+*.pyc

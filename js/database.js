@@ -60,9 +60,6 @@ class Character {
     path;//角色命途
     fullName;//全名
     icon;//40*40肖像
-    artwork;//背景立绘
-    portrait;//无背景立绘
-    profile;//特殊头像
     params;//其他信息
     /**
      * 
@@ -76,9 +73,6 @@ class Character {
         this.code = code;
         this.star = star;
         this.icon = './img/p40/' + this.code + '.png';
-        this.artwork = './img/aC/' + this.code + '.png';
-        this.portrait = './img/port/' + this.code + '.png';
-        this.profile = './img/prof5/' + this.code + '.png';
         this.combatType = combatType;
         this.path = path;
         this.fullName = fullName;
@@ -97,7 +91,6 @@ class Lightcone {
     fullName;//光锥名称
     params;
     icon;//74*74
-    artwork;
     /**
      * 
      * @param {string} code 
@@ -109,7 +102,6 @@ class Lightcone {
         this.code = code;
         this.star = star;
         this.icon = './img/lc74/' + this.code + '.png';
-        this.artwork = './img/aL/' + this.code + '.png';
         this.path = path;
         this.fullName = fullName;
         this.params = _params;
@@ -235,50 +227,145 @@ class KeywordsGenerator {
 
 class Pool {
     code;
-    versionInfo;//期限对应码
+    versionInfo;// 主版本段（用于排序/默认展示）
+    primaryVersion;
+    phases = [];
     type;
+    sup = [];
+    scommon = [];
+    rup = [];
+    rcommon = [];
     contents;
+    time;// { start, end } ISO
+    permanent = false;
+    name = "";
+    source = "";
+    fetchedAt = "";
     keywords = new Set();
-    constructor(_code, _versionInfo, _type, _contents) {
-        this.code = _code;
-        this.versionInfo = _versionInfo;
-        if (_type === 'character') this.type = PoolType.Character;
-        if (_type === 'lightcone') this.type = PoolType.LightCone;
-        this.contents = _contents;
-        let kg = new KeywordsGenerator();
-        kg.itemCode = this.contents()[0][0];
-        kg.versionCode = this.versionInfo;
-        kg.insdinctiveCode = this.code;
-        this.keywords = kg.keywords;
+
+    constructor(_code, _versionInfo, _type, _contents, _time = null) {
+        if (typeof _code === "object" && _code !== null) {
+            const record = _code;
+            this.code = record.code;
+            this.primaryVersion = record.primaryVersion;
+            this.versionInfo = record.primaryVersion;
+            this.phases = record.phases || [];
+            this.type = record.type === "lightcone" ? PoolType.LightCone : PoolType.Character;
+            this.sup = record.sup || [];
+            this.scommon = record.scommon || [];
+            this.rup = record.rup || [];
+            this.rcommon = record.rcommon || [];
+            this.time = { start: record.start, end: record.end };
+            this.permanent = !!record.permanent;
+            this.name = record.name || "";
+            this.source = record.source || "";
+            this.fetchedAt = record.fetchedAt || "";
+            this.contents = () => [this.sup, this.scommon, this.rup, this.rcommon];
+        } else {
+            this.code = _code;
+            this.versionInfo = _versionInfo;
+            this.primaryVersion = _versionInfo;
+            this.phases = [_versionInfo];
+            if (_type === "character") this.type = PoolType.Character;
+            else if (_type === "lightcone") this.type = PoolType.LightCone;
+            else this.type = undefined; // legacy data may omit type; canonical records are validated by the generator
+            this.contents = _contents;
+            this.sup = _contents()[0];
+            this.scommon = _contents()[1];
+            this.rup = _contents()[2];
+            this.rcommon = _contents()[3];
+            this.time = _time;
+            this.permanent = !!(VERSIONS_SET[_versionInfo] && VERSIONS_SET[_versionInfo].isPermanent);
+        }
+        this.refreshKeywords();
     }
+
+    supCodes() {
+        return [...this.sup];
+    }
+
+    hasVersion(versionKey) {
+        if (this.phases && this.phases.length > 0) return this.phases.includes(versionKey);
+        if (this.permanent) return versionKey === this.primaryVersion;
+        const version = VERSIONS_SET[versionKey];
+        if (!version) return false;
+        const start = this.getStartDateTime().getTime();
+        const end = this.getEndDateTime().getTime();
+        return start < version.endDateTime.getTime() && end > version.startDateTime.getTime();
+    }
+
+    get phaseLabel() {
+        const version = VERSIONS_SET[this.primaryVersion];
+        if (!version) return "";
+        if (this.permanent) return version.mainVersion + " " + t("permanent");
+        if (this.phases && this.phases.length > 1) {
+            return version.mainVersion + " " + (version.phaseCount === 2 ? t("upperLower") : t("fullVersion"));
+        }
+        return version.mainVersion + " " + phaseText(version.phaseIndex, version.phaseCount);
+    }
+
+    refreshKeywords() {
+        let output = new Set();
+        for (const supCode of this.sup) {
+            let kg = new KeywordsGenerator();
+            kg.itemCode = supCode;
+            kg.versionCode = this.primaryVersion;
+            kg.insdinctiveCode = this.code;
+            output = new Set([...output, ...kg.keywords]);
+        }
+        this.keywords = output;
+    }
+
     getInfo() {
-        let text = "";
-        text = lang[LANGUAGE].poolCode + ": " + this.code
-            + " || " + lang[LANGUAGE].versionInfo + ": " + this.versionInfo + "(" + VERSIONS_SET[this.versionInfo].versionTitle[LANGUAGE] + ")"
-            + " || " + MJDToDateString(VERSIONS_SET[this.versionInfo].dateStart) + " ~ " + MJDToDateString(VERSIONS_SET[this.versionInfo].lastDate)
-            + " || " + "Up: " + findItem(this.contents()[0][0]).fullName[LANGUAGE];
-        return text;
+        const version = VERSIONS_SET[this.primaryVersion];
+        const supNames = this.supCodes().map(code => localizedName(findItem(code))).join(" / ");
+        return t("poolCode") + ": " + this.code
+            + " || " + t("version") + ": " + this.phaseLabel
+            + " (" + (version ? localizedTitle(version) : "") + ")"
+            + " || " + this.getStartTimeString() + " ~ " + this.getEndTimeString() + " (UTC+8)"
+            + (this.hasExactTime ? "" : " [" + t("dateLevel") + "]")
+            + " || " + t("up") + ": " + supNames;
     }
 
     getFirstDateMjd() {
-        return VERSIONS_SET[this.versionInfo].dateStart;
+        return VERSIONS_SET[this.primaryVersion].dateStart;
     }
 
     getLastDateMjd() {
-        return VERSIONS_SET[this.versionInfo].lastDate;
+        return VERSIONS_SET[this.primaryVersion].lastDate;
     }
 
     getLastDateString() {
-        return MJDToDateString(VERSIONS_SET[this.versionInfo].lastDate);
+        return MJDToDateString(VERSIONS_SET[this.primaryVersion].lastDate);
+    }
+
+    getStartDateTime() {
+        if (this.time && this.time.start) return parseDateTimeString(this.time.start);
+        return VERSIONS_SET[this.primaryVersion].startDateTime;
+    }
+
+    getEndDateTime() {
+        if (this.permanent) return new Date(8640000000000000);
+        if (this.time && this.time.end) return parseDateTimeString(this.time.end);
+        return VERSIONS_SET[this.primaryVersion].endDateTime;
+    }
+
+    get hasExactTime() {
+        return !!(this.time && this.time.start && (this.time.end || this.permanent));
+    }
+
+    getStartTimeString() {
+        return formatServerDateTime(this.getStartDateTime(), false);
+    }
+
+    getEndTimeString() {
+        if (this.permanent) return t("permanent");
+        return formatServerDateTime(this.getEndDateTime(), false);
     }
 }
 
 function refreshPoolKeywords(pool) {
-    let kg = new KeywordsGenerator();
-    kg.itemCode = pool.contents()[0][0];
-    kg.versionCode = pool.versionInfo;
-    kg.insdinctiveCode = pool.code;
-    pool.keywords = kg.keywords;
+    pool.refreshKeywords();
 }
 
 var CHARACTER_LIST = [
@@ -481,66 +568,56 @@ var CHARACTER_LIST = [
         { "zh-CN": "星期日", "en": "Sunday", "jp": "サンデー" },
         {
             "exclusiveLc": "agroun3", "alias": ["周天哥", "周天子", "牢日"], "party": Party.Cosmic,
-            "miscellaneousMedia": ["./img/media/Sunday_Gift_of_Odyssey_2.7.png"]
         }),
     //3.0
     new Character("agla", 5, CombatType.lightning, Path.remembrance,
         { "zh-CN": "阿格莱雅", "en": "Aglaea", "jp": "アグライア" },
         {
             "exclusiveLc": "timewo4", "alias": ["阿雅", "Agly", "agly"], "party": Party.Amphoreus,
-            "miscellaneousMedia": ["./img/media/aiw_agla.png"]
         }),
     new Character("ther", 5, CombatType.ice, Path.erudition,
         { "zh-CN": "大黑塔", "en": "The Herta", "jp": "マダム・ヘルタ" },
         {
             "exclusiveLc": "intoth4", "party": Party.HertaSpaceStation,
-            "miscellaneousMedia": ["./img/media/The_Herta_Gift_of_Odyssey_3.0.png"]
         }),
     //3.1
     new Character("myde", 5, CombatType.imaginary, Path.destruction,
         { "zh-CN": "万敌", "en": "Mydei", "jp": "モーディス" },
         {
             "exclusiveLc": "flameo6", "party": Party.Amphoreus,
-            "miscellaneousMedia": ["./img/media/aiw_myde.png"]
         }),
     new Character("trib", 5, CombatType.quantum, Path.harmony,
         { "zh-CN": "缇宝", "en": "Tribbie", "jp": "トリビー" },
         {
             "exclusiveLc": "iftime5", "alias": ["提宝", "题宝"], "party": Party.Amphoreus,
-            "miscellaneousMedia": ["./img/media/Tribbie_Gift_of_Odyssey_3.1.png", "./img/media/aiw_trib.png"]
         }),
     //3.2
     new Character("cast", 5, CombatType.quantum, Path.remembrance,
         { "zh-CN": "遐蝶", "en": "Castorice", "jp": "キャストリス" },
         {
             "exclusiveLc": "makefa4", "alias": ["蝶", "霞蝶", "瑕蝶"], "party": Party.Amphoreus,
-            "miscellaneousMedia": ["./img/media/aiw_cast.png"]
         }),
     new Character("anax", 5, CombatType.wind, Path.erudition,
         { "zh-CN": "那刻夏", "en": "Anaxa", "jp": "アナイクス" },
         {
             "exclusiveLc": "lifesh6", "party": Party.Amphoreus,
-            "miscellaneousMedia": ["./img/media/aiw_anax.png"]
         }),
     //3.3
     new Character("hyac", 5, CombatType.wind, Path.remembrance,
         { "zh-CN": "风堇", "en": "Hyacine", "jp": "ヒアンシー" },
         {
             "exclusiveLc": "longma6", "alias": ["风宝"], "party": Party.Amphoreus,
-            "miscellaneousMedia": ["./img/media/Hyacine_Gift_of_Odyssey_3.3.png", "./img/media/aiw_hyac.png"]
         }),
     new Character("ciph", 5, CombatType.quantum, Path.nihility,
         { "zh-CN": "赛飞儿", "en": "Cipher", "jp": "サフェル" },
         {
             "exclusiveLc": "liesda5", "alias": ["飞儿", "赛菲尔", "赛菲儿", "赛飞尔", "塞飞尔", "塞菲尔", "Cifera", "cifera", "cifra"], "party": Party.Amphoreus,
-            "miscellaneousMedia": ["./img/media/aiw_ciph.png"]
         }),
     //3.4
     new Character("phai", 5, CombatType.physical, Path.destruction,
         { "zh-CN": "白厄", "en": "Phainon", "jp": "ファイノン" },
         {
             "exclusiveLc": "thusbu4", "alias": ["小白", "白垩", "拜厄", "卡俄斯", "卡厄斯", "卡厄斯兰那", "Khaslana", "khaslana"], "party": Party.Amphoreus,
-            "miscellaneousMedia": ["./img/media/Phainon_Gift_of_Odyssey_3.4.png", "./img/media/aiw_phai.png"]
         }),
     new Character("sabe", 5, CombatType.wind, Path.destruction,
         { "zh-CN": "Saber", "en": "Saber", "jp": "セイバー" },
@@ -553,47 +630,40 @@ var CHARACTER_LIST = [
         { "zh-CN": "海瑟音", "en": "Hysilens", "jp": "セイレンス" },
         {
             "exclusiveLc": "whydoe5", "party": Party.Amphoreus,
-            "miscellaneousMedia": ["./img/media/aiw_hele.png", "./img/media/Hysilens_Gift_of_Odyssey_3.5.png"]
         }),
     new Character("cery", 5, CombatType.wind, Path.harmony,
         { "zh-CN": "刻律德菈", "en": "Cerydra", "jp": "ケリュドラ" },
         {
             "exclusiveLc": "epoche5", "alias": ["凯撒", "恺撒", "女皇", "Caesar", "caesar"], "party": Party.Amphoreus,
-            "miscellaneousMedia": ["./img/media/aiw_cery.png"]
         }),
     //3.6
     new Character("ever", 5, CombatType.ice, Path.remembrance,
         { "zh-CN": "长夜月", "en": "Evernight", "jp": "長夜月" },
         {
             "exclusiveLc": "toever3", "alias": ["sp三月七", "SP三月七", "伞月七", "黑三月七", "Darch", "darch", "长月夜"], "party": Party.Amphoreus,
-            "miscellaneousMedia": ["./img/media/Evernight_Gift_of_Odyssey_3.6.png", "./img/media/aiw_ever.png"]
         }),
     new Character("dhpt", 5, CombatType.physical, Path.preservation,
         { "zh-CN": "丹恒·腾荒", "en": "Dan Heng • Permansor Terrae", "jp": "丹恒・騰荒" },
         {
             "exclusiveLc": "though3", "alias": ["sp丹恒", "SP丹恒", "丹恒腾荒", "腾荒", "蛋黄", "盾丹", "荒丹", "腾丹", "DHPT", "dhpt", "PT", "pt"], "party": Party.Amphoreus,
-            "miscellaneousMedia": ["./img/media/aiw_terr.png"]
         }),
     //3.7
     new Character("cyre", 5, CombatType.ice, Path.remembrance,
         { "zh-CN": "昔涟", "en": "Cyrene", "jp": "キュレネ" },
         {
             "exclusiveLc": "thislo3", "alias": ["大昔涟", "牢大", "PhiLia093", "爱莉希雅", "Elysia", "elysia"], "party": Party.Amphoreus,
-            "miscellaneousMedia": ["./img/media/Ripples_of_Past_Reverie_-_Keeping_Promise.png", "./img/media/Cyrene_Gift_of_Odyssey_3.7.png", "./img/media/aiw_cyre.png"]
         }),
     //3.8
     new Character("dahl", 5, CombatType.fire, Path.nihility,
         { "zh-CN": "大丽花", "en": "The Dahlia", "jp": "ダリア" },
         {
             "exclusiveLc": "neverf4", "alias": ["康士坦丝", "Constance", "コンスタンス"], "party": Party.Cosmic,
-            "miscellaneousMedia": ["./img/media/The_Dahlia_Gift_of_Odyssey_3.8.png"]
         }),
     //4.0
     new Character("ygua", 5, CombatType.physical, Path.elation,
         { "zh-CN": "爻光", "en": "Yao Guang", "jp": "爻光" },
         {
             "exclusiveLc": "whensh5", "alias": ["戎韬", "戎韬将军", "爻老板"], "party": Party.XianzhouAlliance,
-            "miscellaneousMedia": ["./img/media/Yao_Guang_Gift_of_Odyssey_4.0.png"]
         }),
     new Character("spax", 5, CombatType.fire, Path.elation,
         { "zh-CN": "火花", "en": "Sparxie", "jp": "火花" },
@@ -605,15 +675,37 @@ var CHARACTER_LIST = [
         { "zh-CN": "不死途", "en": "Ashveil", "jp": "不死途" },
         {
             "exclusiveLc": "thefin5", "party": Party.Upcoming
-        })
-    //Upcoming
-    /*
-    new Character("evan", 5, CombatType.physical, Path.destruction,
+        }),
+    new Character("swlv", 5, CombatType.imaginary, Path.elation,
+        { "zh-CN": "银狼LV.999", "en": "Silver Wolf LV.999", "jp": "銀狼LV.999" },
+        { "exclusiveLc": "welcom5", "party": Party.StellaronHunters }),
+    new Character("evan", 5, CombatType.physical, Path.elation,
         { "zh-CN": "绯英", "en": "Evanescia", "jp": "緋英" },
-    ),
-    new Character("nihi", 5, CombatType.physical, Path.destruction,
-        { "zh-CN": "虚照", "en": "Nihilux", "jp": "虚照" },
-    ),*/
+        { "exclusiveLc": "untilt5", "party": Party.Planacadia }),
+    new Character("mbla", 5, CombatType.fire, Path.nihility,
+        { "zh-CN": "千冶•刃", "en": "Mortenax Blade", "jp": "千冶・刃" },
+        { "exclusiveLc": "reforg3", "party": Party.StellaronHunters }),
+    new Character("gilg", 5, CombatType.lightning, Path.destruction,
+        { "zh-CN": "吉尔伽美什", "en": "Gilgamesh", "jp": "ギルガメッシュ" },
+        { "exclusiveLc": "iamasy5", "party": Party.Collaboration }),
+    new Character("himn", 5, CombatType.fire, Path.erudition,
+        { "zh-CN": "姬子·启行", "en": "Himeko • Nova", "jp": "姫子・旅立ち" },
+        { "exclusiveLc": "astart6", "party": Party.AstralExpress }),
+    new Character("toor", 5, CombatType.quantum, Path.erudition,
+        { "zh-CN": "远坂凛", "en": "Rin Tohsaka", "jp": "遠坂凛" },
+        { "exclusiveLc": "flicke2", "party": Party.Collaboration }),
+    new Character("avew", 5, CombatType.quantum, Path.elation,
+        { "zh-CN": "砂金•戏浪", "en": "Aventurine • Waveflair", "jp": "アベンチュリン・波と戯れる夏" },
+        { "exclusiveLc": "summer4", "party": Party.IPC }),
+    new Character("robs", 5, CombatType.wind, Path.remembrance,
+        { "zh-CN": "知更鸟•晴歌", "en": "Robin • Summeretto", "jp": "ロビン・夏空の歌" },
+        { "exclusiveLc": "risean3", "party": Party.Cosmic }),
+    new Character("pear", 5, CombatType.ice, Path.elation,
+        { "zh-CN": "真珠", "en": "Pearl", "jp": "パール" },
+        { "exclusiveLc": "colors3", "party": Party.IPC }),
+    new Character("aaha", 5, CombatType.quantum, Path.elation,
+        { "zh-CN": "星神★阿哈", "en": "Aeon ★ Aha", "jp": "星神★アッハ" },
+        { "exclusiveLc": "uponth6", "party": Party.Cosmic }),
 
 ];
 
@@ -798,6 +890,28 @@ var LIGHTCONE_LIST = [
         { "zh-CN": "烦恼着，幸福着", "en": "Worrisome, Blissful", "jp": "悩んで笑って" }),
     new Lightcone("yethop4", 5, Path.erudition,
         { "zh-CN": "偏偏希望无价", "en": "Yet Hope Is Priceless", "jp": "されど希望の銘は無価" }),
+    new Lightcone("welcom5", 5, Path.elation,
+        { "zh-CN": "欢迎来到银河城", "en": "Welcome to the Cosmic City", "jp": "銀河シティへようこそ" }),
+    new Lightcone("untilt5", 5, Path.elation,
+        { "zh-CN": "邂逅于下一个花季", "en": "Until the Flowers Bloom Again", "jp": "再び花が咲く季節に" }),
+    new Lightcone("reforg3", 5, Path.nihility,
+        { "zh-CN": "灼尽炼狱的新骸", "en": "Reforged in Hellfire", "jp": "煉獄に焼かれし新身" }),
+    new Lightcone("astart6", 5, Path.erudition,
+        { "zh-CN": "当一颗星照亮夜空", "en": "A Star That Lights the Night", "jp": "夜を照らす導きの星" }),
+    new Lightcone("iamasy5", 5, Path.destruction,
+        { "zh-CN": "所见即我", "en": "I Am As You Behold", "jp": "在るがままの我" }),
+    new Lightcone("flicke2", 5, Path.erudition,
+        { "zh-CN": "星火悄然闪耀", "en": "Flickering Stars", "jp": "静かに瞬く小さな火" }),
+    new Lightcone("summer4", 5, Path.elation,
+        { "zh-CN": "向浪花掷下盛夏", "en": "Summer Rides the Surf", "jp": "渡しぶきが躍る夏へ" }),
+    new Lightcone("alittl3", 4, Path.elation,
+        { "zh-CN": "放个短假", "en": "A Little Getaway", "jp": "バカンスのひと時" }),
+    new Lightcone("risean3", 5, Path.remembrance,
+        { "zh-CN": "你将起身歌唱", "en": "Rise and Sing", "jp": "立ち上がり高らかな歌を" }),
+    new Lightcone("colors3", 5, Path.elation,
+        { "zh-CN": "献给明日的色彩", "en": "Colors for Tomorrow", "jp": "明日に捧げる色" }),
+    new Lightcone("uponth6", 5, Path.elation,
+        { "zh-CN": "当第一声「阿哈」响起", "en": "Upon the First Echo of \"Aha\"", "jp": "はじめの「アッハ」が響く時" }),
 ];
 var characterMap = {};//角色代号->角色对象
 for (var i = 0; i < CHARACTER_LIST.length; i++) {//建立由角色代号到角色对象的映射
@@ -841,3873 +955,45 @@ var included_Scommon = ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'];
 const DEFAULT_INCLUDED_SCOMMON = ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'];
 
 var ALL_CHARACTER_WARP_POOLS = [];
-var CHARACTER_EVENT_WARPS = {
-    //4.0
-    "C4_0_5": new Pool("C4_0_5", "4.0@2", "character", () => [
-        ['ygua'],
-        included_Scommon,
-        ['pela', 'hany', 'qque'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'moze', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C4_0_6": new Pool("C4_0_6", "4.0@2", "character", () => [
-        ['spax'],
-        included_Scommon,
-        ['pela', 'hany', 'qque'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'moze', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C4_0_7": new Pool("C4_0_7", "4.0@2", "character", () => [
-        ['cery'],
-        included_Scommon,
-        ['pela', 'hany', 'qque'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'moze', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C4_0_8": new Pool("C4_0_8", "4.0@2", "character", () => [
-        ['rapp'],
-        included_Scommon,
-        ['pela', 'hany', 'qque'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'moze', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C4_0_9": new Pool("C4_0_9", "4.0@2", "character", () => [
-        ['spar'],
-        included_Scommon,
-        ['pela', 'hany', 'qque'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'moze', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C4_0_1": new Pool("C4_0_1", "4.0@1", "character", () => [
-        ['ygua'],
-        included_Scommon,
-        ['pela', 'hany', 'qque'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'moze', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C4_0_2": new Pool("C4_0_2", "4.0@1", "character", () => [
-        ['ever'],
-        included_Scommon,
-        ['pela', 'hany', 'qque'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'moze', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C4_0_3": new Pool("C4_0_3", "4.0@1", "character", () => [
-        ['hysi'],
-        included_Scommon,
-        ['pela', 'hany', 'qque'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'moze', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C4_0_4": new Pool("C4_0_4", "4.0@1", "character", () => [
-        ['blsw'],
-        included_Scommon,
-        ['pela', 'hany', 'qque'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'moze', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    //3.8
-    "C3_8_5": new Pool("C3_8_5", "3.8@3", "character", () => [
-        ['agla'],
-        included_Scommon,
-        ['tyun', 'ykon', 'dhen'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'moze', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C3_8_6": new Pool("C3_8_6", "3.8@3", "character", () => [
-        ['sund'],
-        included_Scommon,
-        ['tyun', 'ykon', 'dhen'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'moze', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C3_8_3": new Pool("C3_8_3", "3.8@2", "character", () => [
-        ['fugu'],
-        included_Scommon,
-        ['samp', 'nata', 'arla'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'moze', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C3_8_4": new Pool("C3_8_4", "3.8@2", "character", () => [
-        ['lsha'],
-        included_Scommon,
-        ['samp', 'nata', 'arla'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'moze', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C3_8_1": new Pool("C3_8_1", "3.8@1", "character", () => [
-        ['dahl'],
-        included_Scommon,
-        ['gall', 'luka', 'marP'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'moze', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C3_8_2": new Pool("C3_8_2", "3.8@1", "character", () => [
-        ['fire'],
-        included_Scommon,
-        ['gall', 'luka', 'marP'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'moze', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    //3.7
-    "C3_7_5": new Pool("C3_7_5", "3.7@2", "character", () => [
-        ['cyre'],
-        included_Scommon,
-        ['moze', 'pela', 'lynx'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'moze', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C3_7_6": new Pool("C3_7_6", "3.7@2", "character", () => [
-        ['phai'],
-        included_Scommon,
-        ['moze', 'pela', 'lynx'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'moze', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C3_7_7": new Pool("C3_7_7", "3.7@2", "character", () => [
-        ['ciph'],
-        included_Scommon,
-        ['moze', 'pela', 'lynx'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'moze', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C3_7_8": new Pool("C3_7_8", "3.7@2", "character", () => [
-        ['myde'],
-        included_Scommon,
-        ['moze', 'pela', 'lynx'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'moze', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C3_7_1": new Pool("C3_7_1", "3.7@1", "character", () => [
-        ['cyre'],
-        included_Scommon,
-        ['moze', 'pela', 'lynx'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'moze', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C3_7_2": new Pool("C3_7_2", "3.7@1", "character", () => [
-        ['hyac'],
-        included_Scommon,
-        ['moze', 'pela', 'lynx'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'moze', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C3_7_3": new Pool("C3_7_3", "3.7@1", "character", () => [
-        ['cast'],
-        included_Scommon,
-        ['moze', 'pela', 'lynx'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'moze', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C3_7_4": new Pool("C3_7_4", "3.7@1", "character", () => [
-        ['trib'],
-        included_Scommon,
-        ['moze', 'pela', 'lynx'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'moze', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    //3.6
-    "C3_6_3": new Pool("C3_6_3", "3.6@2", "character", () => [
-        ['dhpt'],
-        included_Scommon,
-        ['hany', 'ssha', 'serv'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'moze', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C3_6_4": new Pool("C3_6_4", "3.6@2", "character", () => [
-        ['anax'],
-        included_Scommon,
-        ['hany', 'ssha', 'serv'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'moze', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C3_6_1": new Pool("C3_6_1", "3.6@1", "character", () => [
-        ['ever'],
-        included_Scommon,
-        ['mish', 'guin', 'xuey'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'moze', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C3_6_2": new Pool("C3_6_2", "3.6@1", "character", () => [
-        ['ther'],
-        included_Scommon,
-        ['mish', 'guin', 'xuey'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'moze', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    //3.5
-    "C3_5_3": new Pool("C3_5_3", "3.5@2", "character", () => [
-        ['cery'],
-        included_Scommon,
-        ['samp', 'qque', 'dhen'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'moze', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C3_5_4": new Pool("C3_5_4", "3.5@2", "character", () => [
-        ['swol'],
-        included_Scommon,
-        ['samp', 'qque', 'dhen'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'moze', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C3_5_1": new Pool("C3_5_1", "3.5@1", "character", () => [
-        ['hysi'],
-        included_Scommon,
-        ['asta', 'arla', 'hook'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'moze', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C3_5_2": new Pool("C3_5_2", "3.5@1", "character", () => [
-        ['kafk'],
-        included_Scommon,
-        ['asta', 'arla', 'hook'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'moze', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    //3.4
-    "C3_4_3-1": new Pool("C3_4_3-1", "3.4@2", "character", () => [
-        ['fire'],
-        included_Scommon,
-        ['hany', 'lynx', 'luka'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'moze', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C3_4_3-2": new Pool("C3_4_3-2", "3.4@2", "character", () => [
-        ['jliu'],
-        included_Scommon,
-        ['hany', 'lynx', 'luka'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'moze', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C3_4_3-3": new Pool("C3_4_3-3", "3.4@2", "character", () => [
-        ['blad'],
-        included_Scommon,
-        ['hany', 'lynx', 'luka'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'moze', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C3_4_A-1": new Pool("C3_4_A-1", "3.4@A", "character", () => [
-        ['sabe'],
-        included_Scommon,
-        ['tyun', 'marP', 'ykon'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'moze', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C3_4_A-2": new Pool("C3_4_A-2", "3.4@A", "character", () => [
-        ['arch'],
-        included_Scommon,
-        ['tyun', 'marP', 'ykon'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'moze', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C3_4_1": new Pool("C3_4_1", "3.4@1", "character", () => [
-        ['phai'],
-        included_Scommon,
-        ['tyun', 'marP', 'ykon'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'moze', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C3_4_2-1": new Pool("C3_4_2-1", "3.4@1", "character", () => [
-        ['trib'],
-        included_Scommon,
-        ['tyun', 'marP', 'ykon'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'moze', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C3_4_2-2": new Pool("C3_4_2-2", "3.4@1", "character", () => [
-        ['sund'],
-        included_Scommon,
-        ['tyun', 'marP', 'ykon'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'moze', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C3_4_2-3": new Pool("C3_4_2-3", "3.4@1", "character", () => [
-        ['spar'],
-        included_Scommon,
-        ['tyun', 'marP', 'ykon'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'moze', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C3_3_3": new Pool("C3_3_3", "3.3@2", "character", () => [
-        ['ciph'],
-        included_Scommon,
-        ['qque', 'xuey', 'ssha'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'moze', 'nata', 'pela',
-            'samp', 'serv', 'tyun', 'ykon', 'qque', 'xuey', 'ssha',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C3_3_4": new Pool("C3_3_4", "3.3@2", "character", () => [
-        ['agla'],
-        included_Scommon,
-        ['qque', 'xuey', 'ssha'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'moze', 'nata', 'pela',
-            'samp', 'serv', 'tyun', 'ykon', 'qque', 'xuey', 'ssha',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C3_3_1": new Pool("C3_3_1", "3.3@1", "character", () => [
-        ['hyac'],
-        included_Scommon,
-        ['mish', 'serv', 'nata'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'pela', 'qque', 'samp',
-            'ssha', 'tyun', 'xuey', 'ykon', 'mish', 'serv', 'nata',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ],
-    ]),
-    "C3_3_2": new Pool("C3_3_2", "3.3@1", "character", () => [
-        ['ther'],
-        included_Scommon,
-        ['mish', 'serv', 'nata'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'pela', 'qque', 'samp',
-            'ssha', 'tyun', 'xuey', 'ykon', 'mish', 'serv', 'nata',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ],
-    ]),
-    //3.2
-    "C3_2_3": new Pool("C3_2_3", "3.2@2", "character", () => [
-        ['anax'],
-        included_Scommon,
-        ['dhen', 'serv', 'moze'],
-        ['arla', 'asta', 'gall', 'guin', 'hany',
-            'hert', 'hook', 'luka', 'lynx', 'marP',
-            'mish', 'nata', 'pela', 'qque', 'samp',
-            'ssha', 'tyun', 'xuey', 'ykon', 'dhen', 'serv', 'moze',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C3_2_4": new Pool("C3_2_4", "3.2@2", "character", () => [
-        ['rati'],
-        included_Scommon,
-        ['dhen', 'serv', 'moze'],
-        ['arla', 'asta', 'gall', 'guin', 'hany',
-            'hert', 'hook', 'luka', 'lynx', 'marP',
-            'mish', 'nata', 'pela', 'qque', 'samp',
-            'ssha', 'tyun', 'xuey', 'ykon', 'dhen', 'serv', 'moze',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C3_2_1": new Pool("C3_2_1", "3.2@1", "character", () => [
-        ['cast'],
-        included_Scommon,
-        ['pela', 'gall', 'lynx'],
-        ['arla', 'asta', 'dhen', 'guin', 'hany',
-            'hert', 'hook', 'luka', 'marP', 'moze',
-            'mish', 'nata', 'qque', 'samp', 'serv',
-            'ssha', 'tyun', 'xuey', 'ykon', 'pela', 'gall', 'lynx',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C3_2_2-1": new Pool("C3_2_2-1", "3.2@1", "character", () => [
-        ['fugu'],
-        included_Scommon,
-        ['pela', 'gall', 'lynx'],
-        ['arla', 'asta', 'dhen', 'guin', 'hany',
-            'hert', 'hook', 'luka', 'marP', 'moze',
-            'mish', 'nata', 'qque', 'samp', 'serv',
-            'ssha', 'tyun', 'xuey', 'ykon', 'pela', 'gall', 'lynx',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C3_2_2-2": new Pool("C3_2_2-2", "3.2@1", "character", () => [
-        ['jqiu'],
-        included_Scommon,
-        ['pela', 'gall', 'lynx'],
-        ['arla', 'asta', 'dhen', 'guin', 'hany',
-            'hert', 'hook', 'luka', 'marP', 'moze',
-            'mish', 'nata', 'qque', 'samp', 'serv',
-            'ssha', 'tyun', 'xuey', 'ykon', 'pela', 'gall', 'lynx',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C3_2_2-3": new Pool("C3_2_2-3", "3.2@1", "character", () => [
-        ['ache'],
-        included_Scommon,
-        ['pela', 'gall', 'lynx'],
-        ['arla', 'asta', 'dhen', 'guin', 'hany',
-            'hert', 'hook', 'luka', 'marP', 'moze',
-            'mish', 'nata', 'qque', 'samp', 'serv',
-            'ssha', 'tyun', 'xuey', 'ykon', 'pela', 'gall', 'lynx',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    //3.1
-    "C3_1_3": new Pool("C3_1_3", "3.1@2", "character", () => [
-        ['myde'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['arla', 'xuey', 'nata'],
-        ['asta', 'dhen', 'gall', 'guin', 'hany',
-            'hert', 'hook', 'luka', 'lynx', 'marP',
-            'moze', 'mish', 'pela', 'qque', 'samp',
-            'serv', 'ssha', 'tyun', 'ykon', 'arla', 'xuey', 'nata',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C3_1_4": new Pool("C3_1_4", "3.1@2", "character", () => [
-        ['hhuo'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['arla', 'xuey', 'nata'],
-        ['asta', 'dhen', 'gall', 'guin', 'hany',
-            'hert', 'hook', 'luka', 'lynx', 'marP',
-            'moze', 'mish', 'pela', 'qque', 'samp',
-            'serv', 'ssha', 'tyun', 'ykon', 'arla', 'xuey', 'nata',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C3_1_1": new Pool("C3_1_1", "3.1@1", "character", () => [
-        ['trib'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['lynx', 'hook', 'guin'],
-        ['arla', 'asta', 'dhen', 'gall', 'hany',
-            'hert', 'luka', 'marP', 'moze', 'mish',
-            'nata', 'pela', 'qque', 'samp', 'serv',
-            'ssha', 'tyun', 'xuey', 'ykon', 'lynx', 'hook', 'guin',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C3_1_2": new Pool("C3_1_2", "3.1@1", "character", () => [
-        ['yunl'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['lynx', 'hook', 'guin'],
-        ['arla', 'asta', 'dhen', 'gall', 'hany',
-            'hert', 'luka', 'marP', 'moze', 'mish',
-            'nata', 'pela', 'qque', 'samp', 'serv',
-            'ssha', 'tyun', 'xuey', 'ykon', 'lynx', 'hook', 'guin',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    //3.0
-    "C3_0_3": new Pool("C3_0_3", "3.0@2", "character", () => [
-        ['agla'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['tyun', 'hany', 'ssha'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hert', 'hook', 'luka', 'lynx', 'marP',
-            'moze', 'mish', 'nata', 'pela', 'qque',
-            'samp', 'serv', 'xuey', 'ykon', 'tyun', 'hany', 'ssha',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C3_0_4-1": new Pool("C3_0_4-1", "3.0@2", "character", () => [
-        ['boot'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['tyun', 'hany', 'ssha'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hert', 'hook', 'luka', 'lynx', 'marP',
-            'moze', 'mish', 'nata', 'pela', 'qque',
-            'samp', 'serv', 'xuey', 'ykon', 'tyun', 'hany', 'ssha',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C3_0_4-2": new Pool("C3_0_4-2", "3.0@2", "character", () => [
-        ['robi'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['tyun', 'hany', 'ssha'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hert', 'hook', 'luka', 'lynx', 'marP',
-            'moze', 'mish', 'nata', 'pela', 'qque',
-            'samp', 'serv', 'xuey', 'ykon', 'tyun', 'hany', 'ssha',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C3_0_4-3": new Pool("C3_0_4-3", "3.0@2", "character", () => [
-        ['swol'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['tyun', 'hany', 'ssha'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hert', 'hook', 'luka', 'lynx', 'marP',
-            'moze', 'mish', 'nata', 'pela', 'qque',
-            'samp', 'serv', 'xuey', 'ykon', 'tyun', 'hany', 'ssha',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C3_0_1": new Pool("C3_0_1", "3.0@1", "character", () => [
-        ['ther'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['nata', 'asta', 'moze'],
-        ['arla', 'dhen', 'gall', 'guin', 'hany',
-            'hert', 'hook', 'luka', 'lynx', 'marP',
-            'mish', 'pela', 'qque', 'samp', 'serv',
-            'ssha', 'tyun', 'xuey', 'ykon', 'nata', 'asta', 'moze',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C3_0_2-1": new Pool("C3_0_2-1", "3.0@1", "character", () => [
-        ['lsha'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['nata', 'asta', 'moze'],
-        ['arla', 'dhen', 'gall', 'guin', 'hany',
-            'hert', 'hook', 'luka', 'lynx', 'marP',
-            'mish', 'pela', 'qque', 'samp', 'serv',
-            'ssha', 'tyun', 'xuey', 'ykon', 'nata', 'asta', 'moze',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C3_0_2-2": new Pool("C3_0_2-2", "3.0@1", "character", () => [
-        ['fxia'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['nata', 'asta', 'moze'],
-        ['arla', 'dhen', 'gall', 'guin', 'hany',
-            'hert', 'hook', 'luka', 'lynx', 'marP',
-            'mish', 'pela', 'qque', 'samp', 'serv',
-            'ssha', 'tyun', 'xuey', 'ykon', 'nata', 'asta', 'moze',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C3_0_2-3": new Pool("C3_0_2-3", "3.0@1", "character", () => [
-        ['jade'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['nata', 'asta', 'moze'],
-        ['arla', 'dhen', 'gall', 'guin', 'hany',
-            'hert', 'hook', 'luka', 'lynx', 'marP',
-            'mish', 'pela', 'qque', 'samp', 'serv',
-            'ssha', 'tyun', 'xuey', 'ykon', 'nata', 'asta', 'moze',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    //2.7
-    "C2_7_3": new Pool("C2_7_3", "2.7@2", "character", () => [
-        ['fugu'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['gall', 'ykon', 'mish'],
-        ['arla', 'asta', 'dhen', 'guin', 'hany',
-            'hert', 'hook', 'luka', 'lynx', 'marP',
-            'moze', 'nata', 'pela', 'qque', 'samp',
-            'serv', 'ssha', 'tyun', 'xuey', 'gall', 'ykon', 'mish',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C2_7_4": new Pool("C2_7_4", "2.7@2", "character", () => [
-        ['fire'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['gall', 'ykon', 'mish'],
-        ['arla', 'asta', 'dhen', 'guin', 'hany',
-            'hert', 'hook', 'luka', 'lynx', 'marP',
-            'moze', 'nata', 'pela', 'qque', 'samp',
-            'serv', 'ssha', 'tyun', 'xuey', 'gall', 'ykon', 'mish',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    //2.7
-    "C2_7_1": new Pool("C2_7_1", "2.7@1", "character", () => [
-        ['sund'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['qque', 'arla', 'tyun'],
-        ['asta', 'dhen', 'gall', 'guin', 'hany',
-            'hert', 'hook', 'luka', 'lynx', 'marP',
-            'mish', 'moze', 'nata', 'pela', 'samp',
-            'serv', 'ssha', 'xuey', 'ykon', 'qque', 'arla', 'tyun',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C2_7_2": new Pool("C2_7_2", "2.7@1", "character", () => [
-        ['jyua'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['qque', 'arla', 'tyun'],
-        ['asta', 'dhen', 'gall', 'guin', 'hany',
-            'hert', 'hook', 'luka', 'lynx', 'marP',
-            'mish', 'moze', 'nata', 'pela', 'samp',
-            'serv', 'ssha', 'xuey', 'ykon', 'qque', 'arla', 'tyun',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    //2.6
-    "C2_6_3": new Pool("C2_6_3", "2.6@2", "character", () => [
-        ['ache'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['marP', 'pela', 'samp'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'mish', 'moze', 'nata', 'qque', 'serv',
-            'ssha', 'tyun', 'xuey', 'ykon', 'marP', 'pela', 'samp',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C2_6_4": new Pool("C2_6_4", "2.6@2", "character", () => [
-        ['aven'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['marP', 'pela', 'samp',],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'mish', 'moze', 'nata', 'qque', 'serv',
-            'ssha', 'tyun', 'xuey', 'ykon', 'marP', 'pela', 'samp',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C2_6_1": new Pool("C2_6_1", "2.6@1", "character", () => [
-        ['rapp'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['lynx', 'xuey', 'ykon'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'marP',
-            'mish', 'moze', 'nata', 'pela', 'qque',
-            'samp', 'serv', 'ssha', 'tyun', 'lynx', 'xuey', 'ykon',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C2_6_2": new Pool("C2_6_2", "2.6@1", "character", () => [
-        ['dhil'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['lynx', 'xuey', 'ykon'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'marP',
-            'mish', 'moze', 'nata', 'pela', 'qque',
-            'samp', 'serv', 'ssha', 'tyun', 'lynx', 'xuey', 'ykon',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    //2.5
-    "C2_5_3": new Pool("C2_5_3", "2.5@2", "character", () => [
-        ['lsha'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['mish', 'nata', 'guin'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'marP',
-            'mish', 'moze', 'nata', 'pela', 'qque',
-            'samp', 'serv', 'ssha', 'tyun', 'lynx', 'xuey', 'ykon',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'postop2', 'resolu6',
-            'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C2_5_4": new Pool("C2_5_3", "2.5@2", "character", () => [
-        ['tonu'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['mish', 'nata', 'guin'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'marP',
-            'mish', 'moze', 'nata', 'pela', 'qque',
-            'samp', 'serv', 'ssha', 'tyun', 'lynx', 'xuey', 'ykon',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'postop2', 'resolu6',
-            'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C2_5_1": new Pool("C2_5_1", "2.5@1", "character", () => [
-        ['fxia'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['moze', 'asta', 'luka'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'marP',
-            'mish', 'moze', 'nata', 'pela', 'qque',
-            'samp', 'serv', 'ssha', 'tyun', 'lynx', 'xuey', 'ykon',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'postop2', 'resolu6',
-            'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C2_5_2-1": new Pool("C2_5_2-1", "2.5@1", "character", () => [
-        ['kafk'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['moze', 'asta', 'luka'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'marP',
-            'mish', 'moze', 'nata', 'pela', 'qque',
-            'samp', 'serv', 'ssha', 'tyun', 'lynx', 'xuey', 'ykon',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'postop2', 'resolu6',
-            'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C2_5_2-2": new Pool("C2_5_2-2", "2.5@1", "character", () => [
-        ['blsw'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['moze', 'asta', 'luka'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'marP',
-            'mish', 'moze', 'nata', 'pela', 'qque',
-            'samp', 'serv', 'ssha', 'tyun', 'lynx', 'xuey', 'ykon',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'postop2', 'resolu6',
-            'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C2_5_2-3": new Pool("C2_5_2-3", "2.5@1", "character", () => [
-        ['robi'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['moze', 'asta', 'luka'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'marP',
-            'mish', 'moze', 'nata', 'pela', 'qque',
-            'samp', 'serv', 'ssha', 'tyun', 'lynx', 'xuey', 'ykon',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'postop2', 'resolu6',
-            'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    //2.4
-    "C2_4_3": new Pool("C2_4_3", "2.4@2", "character", () => [
-        ['jqiu'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['hook', 'guin', 'arla'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'marP',
-            'mish', 'nata', 'pela', 'qque',
-            'samp', 'serv', 'ssha', 'tyun', 'lynx', 'xuey', 'ykon',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'postop2', 'resolu6',
-            'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C2_4_4": new Pool("C2_4_4", "2.4@2", "character", () => [
-        ['spar'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['hook', 'guin', 'arla'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'marP',
-            'mish', 'nata', 'pela', 'qque',
-            'samp', 'serv', 'ssha', 'tyun', 'lynx', 'xuey', 'ykon',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'postop2', 'resolu6',
-            'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C2_4_1": new Pool("C2_4_1", "2.4@1", "character", () => [
-        ['yunl'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['hany', 'ykon', 'lynx'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'marP',
-            'mish', 'nata', 'pela', 'qque', 'samp',
-            'serv', 'ssha', 'tyun', 'lynx', 'xuey',
-            'ykon',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'eyesof4', 'geniusr',
-            'goodni5', 'indeli2', 'landau2', 'maketh4',
-            'memori4', 'onlysi3', 'perfec2', 'planet2',
-            'postop2', 'resolu6', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4'
-        ]
-    ]),
-    "C2_4_2": new Pool("C2_4_2", "2.4@1", "character", () => [
-        ['hhuo'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['hany', 'ykon', 'lynx'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'marP',
-            'mish', 'nata', 'pela', 'qque', 'samp',
-            'serv', 'ssha', 'tyun', 'lynx', 'xuey',
-            'ykon',
-            'asecre3', 'aftert4', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'eyesof4', 'geniusr',
-            'goodni5', 'indeli2', 'landau2', 'maketh4',
-            'memori4', 'onlysi3', 'perfec2', 'planet2',
-            'postop2', 'resolu6', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4'
-        ]
-    ]),
-    //2.3
-    "C2_3_3": new Pool("C2_3_3", "2.3@2", "character", () => [
-        ['jade'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['serv', 'nata', 'asta'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'marP',
-            'mish', 'nata', 'pela', 'qque', 'samp',
-            'serv', 'ssha', 'tyun', 'lynx', 'xuey',
-            'ykon',
-            'asecre3', 'boundl2', 'concer3', 'danced3',
-            'dayone6', 'eyesof4', 'geniusr', 'goodni5',
-            'indeli2', 'landau2', 'maketh4', 'memori4',
-            'onlysi3', 'perfec2', 'planet2', 'postop2',
-            'resolu6', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C2_3_4": new Pool("C2_3_4", "2.3@2", "character", () => [
-        ['arge'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['serv', 'nata', 'asta'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'marP',
-            'mish', 'nata', 'pela', 'qque', 'samp',
-            'serv', 'ssha', 'tyun', 'lynx', 'xuey',
-            'ykon',
-            'asecre3', 'boundl2', 'concer3', 'danced3',
-            'dayone6', 'eyesof4', 'geniusr', 'goodni5',
-            'indeli2', 'landau2', 'maketh4', 'memori4',
-            'onlysi3', 'perfec2', 'planet2', 'postop2',
-            'resolu6', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C2_3_1": new Pool("C2_3_1", "2.3@1", "character", () => [
-        ['fire'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['gall', 'mish', 'xuey'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'marP',
-            'mish', 'nata', 'pela', 'qque', 'samp',
-            'serv', 'ssha', 'tyun', 'lynx', 'xuey',
-            'ykon',
-            'asecre3', 'boundl2', 'concer3', 'danced3',
-            'dayone6', 'eyesof4', 'geniusr', 'goodni5',
-            'indeli2', 'landau2', 'maketh4', 'memori4',
-            'onlysi3', 'perfec2', 'planet2', 'postop2',
-            'resolu6', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C2_3_2": new Pool("C2_3_2", "2.3@1", "character", () => [
-        ['rmei'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['gall', 'mish', 'xuey'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'marP',
-            'mish', 'nata', 'pela', 'qque', 'samp',
-            'serv', 'ssha', 'tyun', 'lynx', 'xuey',
-            'ykon',
-            'asecre3', 'boundl2', 'concer3', 'danced3',
-            'dayone6', 'eyesof4', 'geniusr', 'goodni5',
-            'indeli2', 'landau2', 'maketh4', 'memori4',
-            'onlysi3', 'perfec2', 'planet2', 'postop2',
-            'resolu6', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    //2.2
-    "C2_2_3": new Pool("C2_2_3", "2.2@2", "character", () => [
-        ['boot'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['pela', 'luka', 'hook'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'marP',
-            'mish', 'nata', 'pela', 'qque', 'samp',
-            'serv', 'ssha', 'tyun', 'lynx', 'xuey',
-            'ykon',
-            'asecre3', 'concer3', 'danced3',
-            'dayone6', 'eyesof4', 'geniusr', 'goodni5',
-            'indeli2', 'landau2', 'maketh4', 'memori4',
-            'onlysi3', 'perfec2', 'planet2', 'postop2',
-            'resolu6', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C2_2_4": new Pool("C2_2_4", "2.2@2", "character", () => [
-        ['fxua'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['pela', 'luka', 'hook'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'marP',
-            'mish', 'nata', 'pela', 'qque', 'samp',
-            'serv', 'ssha', 'tyun', 'lynx', 'xuey',
-            'ykon',
-            'asecre3', 'concer3', 'danced3',
-            'dayone6', 'eyesof4', 'geniusr', 'goodni5',
-            'indeli2', 'landau2', 'maketh4', 'memori4',
-            'onlysi3', 'perfec2', 'planet2', 'postop2',
-            'resolu6', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C2_2_1": new Pool("C2_2_1", "2.2@1", "character", () => [
-        ['robi'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['marP', 'hany', 'xuey'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'marP',
-            'mish', 'nata', 'pela', 'qque', 'samp',
-            'serv', 'ssha', 'tyun', 'lynx', 'xuey',
-            'ykon',
-            'asecre3', 'concer3', 'danced3',
-            'dayone6', 'eyesof4', 'geniusr', 'goodni5',
-            'indeli2', 'landau2', 'maketh4', 'memori4',
-            'onlysi3', 'perfec2', 'planet2', 'postop2',
-            'resolu6', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C2_2_2": new Pool("C2_2_2", "2.2@1", "character", () => [
-        ['tonu'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['marP', 'hany', 'xuey'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'marP',
-            'mish', 'nata', 'pela', 'qque', 'samp',
-            'serv', 'ssha', 'tyun', 'lynx', 'xuey',
-            'ykon',
-            'asecre3', 'concer3', 'danced3',
-            'dayone6', 'eyesof4', 'geniusr', 'goodni5',
-            'indeli2', 'landau2', 'maketh4', 'memori4',
-            'onlysi3', 'perfec2', 'planet2', 'postop2',
-            'resolu6', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    //2.1
-    "C2_1_3": new Pool("C2_1_3", "2.1@2", "character", () => [
-        ['aven'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['lynx', 'luka', 'serv'],
-        ['arla', 'asta', 'dhen', 'guin', 'hany',
-            'hert', 'hook', 'luka', 'marP', 'mish',
-            'nata', 'pela', 'qque', 'samp', 'serv',
-            'ssha', 'tyun', 'lynx', 'xuey', 'ykon',
-            'asecre3', 'danced3',
-            'dayone6', 'eyesof4', 'geniusr', 'goodni5',
-            'indeli2', 'landau2', 'maketh4', 'memori4',
-            'onlysi3', 'perfec2', 'planet2', 'postop2',
-            'resolu6', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C2_1_4": new Pool("C2_1_4", "2.1@2", "character", () => [
-        ['jliu'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['lynx', 'luka', 'serv'],
-        ['arla', 'asta', 'dhen', 'guin', 'hany',
-            'hert', 'hook', 'luka', 'marP', 'mish',
-            'nata', 'pela', 'qque', 'samp', 'serv',
-            'ssha', 'tyun', 'lynx', 'xuey', 'ykon',
-            'asecre3', 'danced3',
-            'dayone6', 'eyesof4', 'geniusr', 'goodni5',
-            'indeli2', 'landau2', 'maketh4', 'memori4',
-            'onlysi3', 'perfec2', 'planet2', 'postop2',
-            'resolu6', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C2_1_1": new Pool("C2_1_1", "2.1@1", "character", () => [
-        ['ache'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['gall', 'pela', 'dhen'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'marP',
-            'mish', 'nata', 'pela', 'qque', 'samp',
-            'serv', 'ssha', 'tyun', 'lynx', 'xuey',
-            'ykon',
-            'asecre3', 'danced3',
-            'dayone6', 'eyesof4', 'geniusr', 'goodni5',
-            'indeli2', 'landau2', 'maketh4', 'memori4',
-            'onlysi3', 'perfec2', 'planet2', 'postop2',
-            'resolu6', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C2_1_2": new Pool("C2_1_2", "2.1@1", "character", () => [
-        ['lcha'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['gall', 'pela', 'dhen'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'marP',
-            'mish', 'nata', 'pela', 'qque', 'samp',
-            'serv', 'ssha', 'tyun', 'lynx', 'xuey',
-            'ykon',
-            'asecre3', 'danced3',
-            'dayone6', 'eyesof4', 'geniusr', 'goodni5',
-            'indeli2', 'landau2', 'maketh4', 'memori4',
-            'onlysi3', 'perfec2', 'planet2', 'postop2',
-            'resolu6', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    //2.0
-    "C2_0_3": new Pool("C2_0_3", "2.0@2", "character", () => [
-        ['spar'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['hany', 'qque', 'samp'],
-        ['arla', 'asta', 'dhen', 'guin', 'hany',
-            'hert', 'hook', 'luka', 'marP',
-            'nata', 'pela', 'qque', 'samp', 'serv',
-            'ssha', 'tyun', 'lynx', 'xuey', 'ykon',
-            'asecre3', 'danced3',
-            'dayone6', 'eyesof4', 'geniusr', 'goodni5',
-            'landau2', 'maketh4', 'memori4',
-            'onlysi3', 'perfec2', 'planet2', 'postop2',
-            'resolu6', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C2_0_4": new Pool("C2_0_4", "2.0@2", "character", () => [
-        ['jyua'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['hany', 'qque', 'samp'],
-        ['arla', 'asta', 'dhen', 'guin', 'hany',
-            'hert', 'hook', 'luka', 'marP',
-            'nata', 'pela', 'qque', 'samp', 'serv',
-            'ssha', 'tyun', 'lynx', 'xuey', 'ykon',
-            'asecre3', 'danced3',
-            'dayone6', 'eyesof4', 'geniusr', 'goodni5',
-            'landau2', 'maketh4', 'memori4',
-            'onlysi3', 'perfec2', 'planet2', 'postop2',
-            'resolu6', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C2_0_1": new Pool("C2_0_1", "2.0@1", "character", () => [
-        ['blsw'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['mish', 'guin', 'tyun'],
-        ['arla', 'asta', 'dhen', 'guin', 'hany',
-            'hert', 'hook', 'luka', 'marP', 'mish',
-            'nata', 'pela', 'qque', 'samp', 'serv',
-            'ssha', 'tyun', 'lynx', 'xuey', 'ykon',
-            'asecre3', 'danced3',
-            'dayone6', 'eyesof4', 'geniusr', 'goodni5',
-            'landau2', 'maketh4', 'memori4',
-            'onlysi3', 'perfec2', 'planet2', 'postop2',
-            'resolu6', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "C2_0_2": new Pool("C2_0_2", "2.0@1", "character", () => [
-        ['dhil'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['mish', 'guin', 'tyun'],
-        ['arla', 'asta', 'dhen', 'guin', 'hany',
-            'hert', 'hook', 'luka', 'marP', 'mish',
-            'nata', 'pela', 'qque', 'samp', 'serv',
-            'ssha', 'tyun', 'lynx', 'xuey', 'ykon',
-            'asecre3', 'danced3',
-            'dayone6', 'eyesof4', 'geniusr', 'goodni5',
-            'landau2', 'maketh4', 'memori4',
-            'onlysi3', 'perfec2', 'planet2', 'postop2',
-            'resolu6', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    //1.6
-    "C1_6_3": new Pool("C1_6_3", "1.6@2", "character", () => [
-        ['rati'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['hook', 'nata', 'ssha'],
-        ['arla', 'asta', 'dhen', 'guin', 'hany',
-            'hert', 'hook', 'luka', 'marP', 'nata',
-            'pela', 'qque', 'samp', 'serv', 'ssha',
-            'tyun', 'lynx', 'ykon',
-            'asecre3', 'danced3', 'dayone6', 'eyesof4',
-            'geniusr', 'goodni5', 'landau2', 'maketh4',
-            'memori4', 'onlysi3', 'perfec2', 'planet2',
-            'postop2', 'resolu6', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4'
-        ]
-    ]),
-    "C1_6_4": new Pool("C1_6_4", "1.6@2", "character", () => [
-        ['kafk'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['hook', 'nata', 'ssha'],
-        ['arla', 'asta', 'dhen', 'guin', 'hany',
-            'hert', 'hook', 'luka', 'marP', 'nata',
-            'pela', 'qque', 'samp', 'serv', 'ssha',
-            'tyun', 'lynx', 'ykon',
-            'asecre3', 'danced3', 'dayone6', 'eyesof4',
-            'geniusr', 'goodni5', 'landau2', 'maketh4',
-            'memori4', 'onlysi3', 'perfec2', 'planet2',
-            'postop2', 'resolu6', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4'
-        ]
-    ]),
-    "C1_6_1": new Pool("C1_6_1", "1.6@1", "character", () => [
-        ['rmei'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['marP', 'tyun', 'xuey'],
-        ['arla', 'asta', 'dhen', 'guin', 'hany',
-            'hert', 'hook', 'luka', 'marP', 'nata',
-            'pela', 'qque', 'samp', 'serv', 'ssha',
-            'tyun', 'lynx', 'xuey', 'ykon',
-            'asecre3', 'danced3', 'dayone6', 'eyesof4',
-            'geniusr', 'goodni5', 'landau2', 'maketh4',
-            'memori4', 'onlysi3', 'perfec2', 'planet2',
-            'postop2', 'resolu6', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4'
-        ]
-    ]),
-    "C1_6_2": new Pool("C1_6_2", "1.6@1", "character", () => [
-        ['blad'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['marP', 'tyun', 'xuey'],
-        ['arla', 'asta', 'dhen', 'guin', 'hany',
-            'hert', 'hook', 'luka', 'marP', 'nata',
-            'pela', 'qque', 'samp', 'serv', 'ssha',
-            'tyun', 'lynx', 'xuey', 'ykon',
-            'asecre3', 'danced3', 'dayone6', 'eyesof4',
-            'geniusr', 'goodni5', 'landau2', 'maketh4',
-            'memori4', 'onlysi3', 'perfec2', 'planet2',
-            'postop2', 'resolu6', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4'
-        ]
-    ]),
-    //1.5
-    "C1_5_2": new Pool("C1_5_2", "1.5@2", "character", () => [
-        ['arge'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['asta', 'hany', 'lynx'],
-        ['arla', 'asta', 'dhen', 'guin', 'hany',
-            'hert', 'hook', 'luka', 'marP', 'nata',
-            'pela', 'qque', 'samp', 'serv', 'ssha',
-            'tyun', 'lynx', 'ykon',
-            'asecre3', 'danced3', 'dayone6', 'eyesof4',
-            'geniusr', 'goodni5', 'landau2', 'maketh4',
-            'memori4', 'onlysi3', 'perfec2', 'planet2',
-            'postop2', 'resolu6', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4'
-        ]
-    ]),
-    "C1_5_3": new Pool("C1_5_3", "1.5@2", "character", () => [
-        ['swol'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['asta', 'hany', 'lynx'],
-        ['arla', 'asta', 'dhen', 'guin', 'hany',
-            'hert', 'hook', 'luka', 'marP', 'nata',
-            'pela', 'qque', 'samp', 'serv', 'ssha',
-            'tyun', 'lynx', 'ykon',
-            'asecre3', 'danced3', 'dayone6', 'eyesof4',
-            'geniusr', 'goodni5', 'landau2', 'maketh4',
-            'memori4', 'onlysi3', 'perfec2', 'planet2',
-            'postop2', 'resolu6', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4'
-        ]
-    ]),
-    "C1_5_1": new Pool("C1_5_1", "1.5@1", "character", () => [
-        ['hhuo'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['arla', 'dhen', 'serv'],
-        ['arla', 'asta', 'dhen', 'guin',
-            'hert', 'hook', 'luka', 'marP', 'nata',
-            'pela', 'qque', 'samp', 'serv', 'ssha',
-            'tyun', 'lynx', 'ykon',
-            'asecre3', 'danced3', 'dayone6', 'eyesof4',
-            'geniusr', 'goodni5', 'landau2', 'maketh4',
-            'memori4', 'onlysi3', 'perfec2', 'planet2',
-            'postop2', 'resolu6', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4'
-        ]
-    ]),
-    //1.4
-    "C1_4_2": new Pool("C1_4_2", "1.4@2", "character", () => [
-        ['tonu'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['guin', 'luka', 'ssha'],
-        ['arla', 'asta', 'dhen', 'guin', 'hert',
-            'hook', 'luka', 'marP', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'lynx', 'ykon',
-            'asecre3', 'danced3', 'dayone6', 'eyesof4',
-            'geniusr', 'goodni5', 'landau2', 'maketh4',
-            'memori4', 'onlysi3', 'perfec2', 'planet2',
-            'postop2', 'resolu6', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4'
-        ]
-    ]),
-    "C1_4_3": new Pool("C1_4_3", "1.4@2", "character", () => [
-        ['seel'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['guin', 'luka', 'ssha'],
-        ['arla', 'asta', 'dhen', 'guin', 'hert',
-            'hook', 'luka', 'marP', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'lynx', 'ykon',
-            'asecre3', 'danced3', 'dayone6', 'eyesof4',
-            'geniusr', 'goodni5', 'landau2', 'maketh4',
-            'memori4', 'onlysi3', 'perfec2', 'planet2',
-            'postop2', 'resolu6', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4'
-        ]
-    ]),
-    "C1_4_1": new Pool("C1_4_1", "1.4@1", "character", () => [
-        ['jliu'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['qque', 'samp', 'tyun'],
-        ['arla', 'asta', 'dhen', 'hert',
-            'hook', 'luka', 'marP', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'lynx', 'ykon',
-            'asecre3', 'danced3', 'dayone6', 'eyesof4',
-            'geniusr', 'goodni5', 'landau2', 'maketh4',
-            'memori4', 'onlysi3', 'perfec2', 'planet2',
-            'postop2', 'resolu6', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4'
-        ]
-    ]),
-    //1.3
-    "C1_3_2": new Pool("C1_3_2", "1.3@2", "character", () => [
-        ['fxua'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['lynx', 'hook', 'pela'],
-        ['arla', 'asta', 'dhen', 'hert', 'hook',
-            'lynx', 'luka', 'marP', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'ykon',
-            'asecre3', 'danced3', 'dayone6', 'eyesof4',
-            'geniusr', 'goodni5', 'landau2', 'maketh4',
-            'memori4', 'onlysi3', 'perfec2', 'planet2',
-            'postop2', 'resolu6', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4'
-        ]
-    ]),
-    "C1_3_1": new Pool("C1_3_1", "1.3@1", "character", () => [
-        ['dhil'],
-        ['bail', 'bron', 'clar', 'gepa', 'hime', 'welt', 'yqin'],
-        ['asta', 'marP', 'ykon'],
-        ['arla', 'asta', 'dhen', 'hert',
-            'hook', 'luka', 'marP', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'ykon',
-            'asecre3', 'danced3', 'dayone6', 'eyesof4',
-            'geniusr', 'goodni5', 'landau2', 'maketh4',
-            'memori4', 'onlysi3', 'perfec2', 'planet2',
-            'postop2', 'resolu6', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4'
-        ]
-    ]),
-};
+var CHARACTER_EVENT_WARPS = {};
 
-var ALL_LIGHTCONE_WARP_POOLS = [];
-var LIGHTCONE_EVENT_WARPS = {
-    //4.0
-    "L4_0_5": new Pool("L4_0_5", "4.0@2", "lightcone", () => [
-        [findItem("ygua").params.exclusiveLc],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['planet2', 'resolu6', 'thesto4'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusg', 'geniusr', 'goodni5', 'indeli2',
-            'landau2', 'maketh4', 'memori4', 'onlysi3',
-            'perfec2', 'planet2', 'poised3', 'postop2',
-            'resolu6', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'thesto4'
-        ]
-    ]),
-    "L4_0_6": new Pool("L4_0_6", "4.0@2", "lightcone", () => [
-        [findItem("spax").params.exclusiveLc],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['planet2', 'resolu6', 'thesto4'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusg', 'geniusr', 'goodni5', 'indeli2',
-            'landau2', 'maketh4', 'memori4', 'onlysi3',
-            'perfec2', 'planet2', 'poised3', 'postop2',
-            'resolu6', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'thesto4'
-        ]
-    ]),
-    "L4_0_7": new Pool("L4_0_7", "4.0@2", "lightcone", () => [
-        [findItem("cery").params.exclusiveLc],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['planet2', 'resolu6', 'thesto4'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusg', 'geniusr', 'goodni5', 'indeli2',
-            'landau2', 'maketh4', 'memori4', 'onlysi3',
-            'perfec2', 'planet2', 'poised3', 'postop2',
-            'resolu6', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'thesto4'
-        ]
-    ]),
-    "L4_0_8": new Pool("L4_0_8", "4.0@2", "lightcone", () => [
-        [findItem("rapp").params.exclusiveLc],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['planet2', 'resolu6', 'thesto4'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusg', 'geniusr', 'goodni5', 'indeli2',
-            'landau2', 'maketh4', 'memori4', 'onlysi3',
-            'perfec2', 'planet2', 'poised3', 'postop2',
-            'resolu6', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'thesto4'
-        ]
-    ]),
-    "L4_0_9": new Pool("L4_0_9", "4.0@2", "lightcone", () => [
-        [findItem("spar").params.exclusiveLc],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['planet2', 'resolu6', 'thesto4'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusg', 'geniusr', 'goodni5', 'indeli2',
-            'landau2', 'maketh4', 'memori4', 'onlysi3',
-            'perfec2', 'planet2', 'poised3', 'postop2',
-            'resolu6', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'thesto4'
-        ]
-    ]),
-    "L4_0_1": new Pool("L4_0_1", "4.0@1", "lightcone", () => [
-        [findItem("ygua").params.exclusiveLc],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['planet2', 'resolu6', 'thesto4'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusg', 'geniusr', 'goodni5', 'indeli2',
-            'landau2', 'maketh4', 'memori4', 'onlysi3',
-            'perfec2', 'planet2', 'poised3', 'postop2',
-            'resolu6', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'thesto4'
-        ]
-    ]),
-    "L4_0_2": new Pool("L4_0_2", "4.0@1", "lightcone", () => [
-        [findItem("ever").params.exclusiveLc],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['planet2', 'resolu6', 'thesto4'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusg', 'geniusr', 'goodni5', 'indeli2',
-            'landau2', 'maketh4', 'memori4', 'onlysi3',
-            'perfec2', 'planet2', 'poised3', 'postop2',
-            'resolu6', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'thesto4'
-        ]
-    ]),
-    "L4_0_3": new Pool("L4_0_3", "4.0@1", "lightcone", () => [
-        [findItem("hysi").params.exclusiveLc],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['planet2', 'resolu6', 'thesto4'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusg', 'geniusr', 'goodni5', 'indeli2',
-            'landau2', 'maketh4', 'memori4', 'onlysi3',
-            'perfec2', 'planet2', 'poised3', 'postop2',
-            'resolu6', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'thesto4'
-        ]
-    ]),
-    "L4_0_4": new Pool("L4_0_4", "4.0@1", "lightcone", () => [
-        [findItem("blsw").params.exclusiveLc],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['planet2', 'resolu6', 'thesto4'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusg', 'geniusr', 'goodni5', 'indeli2',
-            'landau2', 'maketh4', 'memori4', 'onlysi3',
-            'perfec2', 'planet2', 'poised3', 'postop2',
-            'resolu6', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'thesto4'
-        ]
-    ]),
-    //3.8
-    "L3_8_5": new Pool("L3_8_5", "3.8@3", "lightcone", () => [
-        [findItem("agla").params.exclusiveLc],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['geniusg', 'trendo5', 'danced3'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusg', 'geniusr', 'goodni5', 'indeli2',
-            'landau2', 'maketh4', 'memori4', 'onlysi3',
-            'perfec2', 'planet2', 'poised3', 'postop2',
-            'resolu6', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'thesto4'
-        ]
-    ]),
-    "L3_8_6": new Pool("L3_8_6", "3.8@3", "lightcone", () => [
-        [findItem("sund").params.exclusiveLc],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['geniusg', 'trendo5', 'danced3'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusg', 'geniusr', 'goodni5', 'indeli2',
-            'landau2', 'maketh4', 'memori4', 'onlysi3',
-            'perfec2', 'planet2', 'poised3', 'postop2',
-            'resolu6', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'thesto4'
-        ]
-    ]),
-    "L3_8_3": new Pool("L3_8_3", "3.8@2", "lightcone", () => [
-        [findItem("fugu").params.exclusiveLc],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['postop2', 'themol4', 'geniusr'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusg', 'geniusr', 'goodni5', 'indeli2',
-            'landau2', 'maketh4', 'memori4', 'onlysi3',
-            'perfec2', 'planet2', 'poised3', 'postop2',
-            'resolu6', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'thesto4'
-        ]
-    ]),
-    "L3_8_4": new Pool("L3_8_4", "3.8@2", "lightcone", () => [
-        [findItem("lsha").params.exclusiveLc],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['postop2', 'themol4', 'geniusr'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusg', 'geniusr', 'goodni5', 'indeli2',
-            'landau2', 'maketh4', 'memori4', 'onlysi3',
-            'perfec2', 'planet2', 'poised3', 'postop2',
-            'resolu6', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'thesto4'
-        ]
-    ]),
-    "L3_8_1": new Pool("L3_8_1", "3.8@1", "lightcone", () => [
-        [findItem("dahl").params.exclusiveLc],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['goodni5', 'memori4', 'concer3'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusg', 'geniusr', 'goodni5', 'indeli2',
-            'landau2', 'maketh4', 'memori4', 'onlysi3',
-            'perfec2', 'planet2', 'poised3', 'postop2',
-            'resolu6', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'thesto4'
-        ]
-    ]),
-    "L3_8_2": new Pool("L3_8_2", "3.8@1", "lightcone", () => [
-        [findItem("fire").params.exclusiveLc],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['goodni5', 'memori4', 'concer3'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusg', 'geniusr', 'goodni5', 'indeli2',
-            'landau2', 'maketh4', 'memori4', 'onlysi3',
-            'perfec2', 'planet2', 'poised3', 'postop2',
-            'resolu6', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'thesto4'
-        ]
-    ]),
-    //3.7
-    "L3_7_5": new Pool("L3_7_5", "3.7@2", "lightcone", () => [
-        [findItem("cyre").params.exclusiveLc],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['thesto4', 'concer3', 'boundl2'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusg', 'geniusr', 'goodni5', 'indeli2',
-            'landau2', 'maketh4', 'memori4', 'onlysi3',
-            'perfec2', 'planet2', 'poised3', 'postop2',
-            'resolu6', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'thesto4'
-        ]
-    ]),
-    "L3_7_6": new Pool("L3_7_6", "3.7@2", "lightcone", () => [
-        [findItem("phai").params.exclusiveLc],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['thesto4', 'concer3', 'boundl2'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusg', 'geniusr', 'goodni5', 'indeli2',
-            'landau2', 'maketh4', 'memori4', 'onlysi3',
-            'perfec2', 'planet2', 'poised3', 'postop2',
-            'resolu6', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'thesto4'
-        ]
-    ]),
-    "L3_7_7": new Pool("L3_7_7", "3.7@2", "lightcone", () => [
-        [findItem("ciph").params.exclusiveLc],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['thesto4', 'concer3', 'boundl2'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusg', 'geniusr', 'goodni5', 'indeli2',
-            'landau2', 'maketh4', 'memori4', 'onlysi3',
-            'perfec2', 'planet2', 'poised3', 'postop2',
-            'resolu6', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'thesto4'
-        ]
-    ]),
-    "L3_7_8": new Pool("L3_7_8", "3.7@2", "lightcone", () => [
-        [findItem("myde").params.exclusiveLc],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['thesto4', 'concer3', 'boundl2'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusg', 'geniusr', 'goodni5', 'indeli2',
-            'landau2', 'maketh4', 'memori4', 'onlysi3',
-            'perfec2', 'planet2', 'poised3', 'postop2',
-            'resolu6', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'thesto4'
-        ]
-    ]),
-    "L3_7_1": new Pool("L3_7_1", "3.7@1", "lightcone", () => [
-        [findItem("cyre").params.exclusiveLc],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['thesto4', 'concer3', 'boundl2'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusg', 'geniusr', 'goodni5', 'indeli2',
-            'landau2', 'maketh4', 'memori4', 'onlysi3',
-            'perfec2', 'planet2', 'poised3', 'postop2',
-            'resolu6', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'thesto4'
-        ]
-    ]),
-    "L3_7_2": new Pool("L3_7_2", "3.7@1", "lightcone", () => [
-        [findItem("hyac").params.exclusiveLc],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['thesto4', 'concer3', 'boundl2'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusg', 'geniusr', 'goodni5', 'indeli2',
-            'landau2', 'maketh4', 'memori4', 'onlysi3',
-            'perfec2', 'planet2', 'poised3', 'postop2',
-            'resolu6', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'thesto4'
-        ]
-    ]),
-    "L3_7_3": new Pool("L3_7_3", "3.7@1", "lightcone", () => [
-        [findItem("cast").params.exclusiveLc],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['thesto4', 'concer3', 'boundl2'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusg', 'geniusr', 'goodni5', 'indeli2',
-            'landau2', 'maketh4', 'memori4', 'onlysi3',
-            'perfec2', 'planet2', 'poised3', 'postop2',
-            'resolu6', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'thesto4'
-        ]
-    ]),
-    "L3_7_4": new Pool("L3_7_4", "3.7@1", "lightcone", () => [
-        [findItem("trib").params.exclusiveLc],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['thesto4', 'concer3', 'boundl2'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusg', 'geniusr', 'goodni5', 'indeli2',
-            'landau2', 'maketh4', 'memori4', 'onlysi3',
-            'perfec2', 'planet2', 'poised3', 'postop2',
-            'resolu6', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'thesto4'
-        ]
-    ]),
-    //3.6
-    "L3_6_3": new Pool("L3_6_3", "3.6@2", "lightcone", () => [
-        ['though3'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['landau2', 'onlysi3', 'perfec2'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusg', 'geniusr', 'goodni5', 'indeli2',
-            'landau2', 'maketh4', 'memori4', 'onlysi3',
-            'perfec2', 'planet2', 'poised3', 'postop2',
-            'resolu6', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'thesto4'
-        ]
-    ]),
-    "L3_6_4": new Pool("L3_6_4", "3.6@2", "lightcone", () => [
-        ['lifesh6'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['landau2', 'onlysi3', 'perfec2'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusg', 'geniusr', 'goodni5', 'indeli2',
-            'landau2', 'maketh4', 'memori4', 'onlysi3',
-            'perfec2', 'planet2', 'poised3', 'postop2',
-            'resolu6', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'thesto4'
-        ]
-    ]),
-    "L3_6_1": new Pool("L3_6_1", "3.6@1", "lightcone", () => [
-        ['toever3'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['dreams2', 'aftert4', 'danced3'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusg', 'geniusr', 'goodni5', 'indeli2',
-            'landau2', 'maketh4', 'memori4', 'onlysi3',
-            'perfec2', 'planet2', 'poised3', 'postop2',
-            'resolu6', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'thesto4'
-        ]
-    ]),
-    "L3_6_2": new Pool("L3_6_2", "3.6@1", "lightcone", () => [
-        ['intoth4'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['dreams2', 'aftert4', 'danced3'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusg', 'geniusr', 'goodni5', 'indeli2',
-            'landau2', 'maketh4', 'memori4', 'onlysi3',
-            'perfec2', 'planet2', 'poised3', 'postop2',
-            'resolu6', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'thesto4'
-        ]
-    ]),
-    //3.5
-    "L3_5_3": new Pool("L3_5_3", "3.5@2", "lightcone", () => [
-        ['epoche5'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['thebir5', 'swordp1', 'goodni5'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusg', 'geniusr', 'goodni5', 'indeli2',
-            'landau2', 'maketh4', 'memori4', 'onlysi3',
-            'perfec2', 'planet2', 'poised3', 'postop2',
-            'resolu6', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'thesto4'
-        ]
-    ]),
-    "L3_5_4": new Pool("L3_5_4", "3.5@2", "lightcone", () => [
-        ['incess2'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['thebir5', 'swordp1', 'goodni5'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusg', 'geniusr', 'goodni5', 'indeli2',
-            'landau2', 'maketh4', 'memori4', 'onlysi3',
-            'perfec2', 'planet2', 'poised3', 'postop2',
-            'resolu6', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'thesto4'
-        ]
-    ]),
-    "L3_5_1": new Pool("L3_5_1", "3.5@1", "lightcone", () => [
-        ['whydoe5'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['eyesof4', 'poised3', 'indeli2'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusg', 'geniusr', 'goodni5', 'indeli2',
-            'landau2', 'maketh4', 'memori4', 'onlysi3',
-            'perfec2', 'planet2', 'poised3', 'postop2',
-            'resolu6', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'thesto4'
-        ]
-    ]),
-    "L3_5_2": new Pool("L3_5_2", "3.5@1", "lightcone", () => [
-        ['patien5'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['eyesof4', 'poised3', 'indeli2'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusg', 'geniusr', 'goodni5', 'indeli2',
-            'landau2', 'maketh4', 'memori4', 'onlysi3',
-            'perfec2', 'planet2', 'poised3', 'postop2',
-            'resolu6', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'thesto4'
-        ]
-    ]),
-    "L3_4_3-1": new Pool("L3_4_3-1", "3.4@2", "lightcone", () => [
-        ['wherea4'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['thesto4', 'planet2', 'undert4'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusg', 'geniusr', 'goodni5', 'indeli2',
-            'landau2', 'maketh4', 'memori4', 'onlysi3',
-            'perfec2', 'planet2', 'poised3', 'postop2',
-            'resolu6', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'thesto4'
-        ]
-    ]),
-    "L3_4_3-2": new Pool("L3_4_3-2", "3.4@2", "lightcone", () => [
-        ['ishall6'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['thesto4', 'planet2', 'undert4'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusg', 'geniusr', 'goodni5', 'indeli2',
-            'landau2', 'maketh4', 'memori4', 'onlysi3',
-            'perfec2', 'planet2', 'poised3', 'postop2',
-            'resolu6', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'thesto4'
-        ]
-    ]),
-    "L3_4_3-3": new Pool("L3_4_3-3", "3.4@2", "lightcone", () => [
-        ['theunr3'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['thesto4', 'planet2', 'undert4'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusg', 'geniusr', 'goodni5', 'indeli2',
-            'landau2', 'maketh4', 'memori4', 'onlysi3',
-            'perfec2', 'planet2', 'poised3', 'postop2',
-            'resolu6', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'thesto4'
-        ]
-    ]),
-    "L3_4_A-1": new Pool("L3_4_A-1", "3.4@A", "lightcone", () => [
-        ['athank3'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['NOTAVAI', 'NOTAVAI', 'NOTAVAI'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusg', 'geniusr', 'goodni5', 'indeli2',
-            'landau2', 'maketh4', 'memori4', 'onlysi3',
-            'perfec2', 'planet2', 'poised3', 'postop2',
-            'resolu6', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4'
-        ]
-    ]),
-    "L3_4_A-2": new Pool("L3_4_A-2", "3.4@A", "lightcone", () => [
-        ['thehel5'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['NOTAVAI', 'NOTAVAI', 'NOTAVAI'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusg', 'geniusr', 'goodni5', 'indeli2',
-            'landau2', 'maketh4', 'memori4', 'onlysi3',
-            'perfec2', 'planet2', 'poised3', 'postop2',
-            'resolu6', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4'
-        ]
-    ]),
-    "L3_4_1": new Pool("L3_4_1", "3.4@1", "lightcone", () => [
-        ['thusbu4'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['thesto4', 'planet2', 'undert4'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusg', 'geniusr', 'goodni5', 'indeli2',
-            'landau2', 'maketh4', 'memori4', 'onlysi3',
-            'perfec2', 'planet2', 'poised3', 'postop2',
-            'resolu6', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'thesto4'
-        ]
-    ]),
-    "L3_4_2-1": new Pool("L3_4_2-1", "3.4@1", "lightcone", () => [
-        ['iftime5'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['thesto4', 'planet2', 'undert4'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusg', 'geniusr', 'goodni5', 'indeli2',
-            'landau2', 'maketh4', 'memori4', 'onlysi3',
-            'perfec2', 'planet2', 'poised3', 'postop2',
-            'resolu6', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'thesto4'
-        ]
-    ]),
-    "L3_4_2-2": new Pool("L3_4_2-2", "3.4@1", "lightcone", () => [
-        ['agroun3'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['thesto4', 'planet2', 'undert4'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusg', 'geniusr', 'goodni5', 'indeli2',
-            'landau2', 'maketh4', 'memori4', 'onlysi3',
-            'perfec2', 'planet2', 'poised3', 'postop2',
-            'resolu6', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'thesto4'
-        ]
-    ]),
-    "L3_4_2-3": new Pool("L3_4_2-3", "3.4@1", "lightcone", () => [
-        ['earthl2'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['thesto4', 'planet2', 'undert4'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusg', 'geniusr', 'goodni5', 'indeli2',
-            'landau2', 'maketh4', 'memori4', 'onlysi3',
-            'perfec2', 'planet2', 'poised3', 'postop2',
-            'resolu6', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'thesto4'
-        ]
-    ]),
-    "L3_3_3": new Pool("L3_3_3", "3.3@2", "lightcone", () => [
-        ['liesda5'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['geniusg', 'eyesof4', 'shared2'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4',
-            'geniusg'
-        ]
-    ]),
-    "L3_3_4": new Pool("L3_3_4", "3.3@2", "lightcone", () => [
-        ['timewo4'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['geniusg', 'eyesof4', 'shared2'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'planet2', 'poised3', 'postop2', 'resolu6',
-            'shadow3', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4',
-            'geniusg'
-        ]
-    ]),
-    "L3_3_1": new Pool("L3_3_1", "3.3@1", "lightcone", () => [
-        ['longma6'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['maketh4', 'shadow3', 'poised3'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'memori4', 'onlysi3', 'perfec2', 'planet2',
-            'postop2', 'resolu6', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'maketh4', 'shadow3', 'poised3'
-        ]
-    ]),
-    "L3_3_2": new Pool("L3_3_2", "3.3@1", "lightcone", () => [
-        ['intoth4'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['maketh4', 'shadow3', 'poised3'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'memori4', 'onlysi3', 'perfec2', 'planet2',
-            'postop2', 'resolu6', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'maketh4', 'shadow3', 'poised3'
-        ]
-    ]),
-    "L3_2_3": new Pool("L3_2_3", "3.2@2", "lightcone", () => [
-        ['lifesh6'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['trendo5', 'aftert4', 'themol4'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'asecre3', 'boundl2', 'concer3', 'danced3',
-            'dayone6', 'dreams2', 'eyesof4', 'geniusr',
-            'goodni5', 'indeli2', 'landau2', 'maketh4',
-            'memori4', 'onlysi3', 'perfec2', 'planet2',
-            'poised3', 'postop2', 'resolu6', 'shadow3',
-            'shared2', "subscr3", 'swordp1', 'thebir5',
-            'undert4', 'trendo5', 'aftert4', 'themol4'
-        ]
-    ]),
-    "L3_2_4": new Pool("L3_2_4", "3.2@2", "lightcone", () => [
-        ['baptis4'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['trendo5', 'aftert4', 'themol4'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'asecre3', 'boundl2', 'concer3', 'danced3',
-            'dayone6', 'dreams2', 'eyesof4', 'geniusr',
-            'goodni5', 'indeli2', 'landau2', 'maketh4',
-            'memori4', 'onlysi3', 'perfec2', 'planet2',
-            'poised3', 'postop2', 'resolu6', 'shadow3',
-            'shared2', "subscr3", 'swordp1', 'thebir5',
-            'undert4', 'trendo5', 'aftert4', 'themol4'
-        ]
-    ]),
-    "L3_2_1": new Pool("L3_2_1", "3.2@1", "lightcone", () => [
-        ['makefa4'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['goodni5', 'postop2', 'boundl2'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'asecre3', 'aftert4', 'concer3', 'danced3',
-            'dayone6', 'dreams2', 'eyesof4', 'geniusr',
-            'indeli2', 'landau2', 'maketh4', 'memori4',
-            'onlysi3', 'perfec2', 'planet2', 'poised3',
-            'resolu6', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'goodni5', 'postop2', 'boundl2'
-        ]
-    ]),
-    "L3_2_2-1": new Pool("L3_2_2-1", "3.2@1", "lightcone", () => [
-        ['longro4'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['goodni5', 'postop2', 'boundl2'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'asecre3', 'aftert4', 'concer3', 'danced3',
-            'dayone6', 'dreams2', 'eyesof4', 'geniusr',
-            'indeli2', 'landau2', 'maketh4', 'memori4',
-            'onlysi3', 'perfec2', 'planet2', 'poised3',
-            'resolu6', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'goodni5', 'postop2', 'boundl2'
-        ]
-    ]),
-    "L3_2_2-2": new Pool("L3_2_2-2", "3.2@1", "lightcone", () => [
-        ['thosem3'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['goodni5', 'postop2', 'boundl2'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'asecre3', 'aftert4', 'concer3', 'danced3',
-            'dayone6', 'dreams2', 'eyesof4', 'geniusr',
-            'indeli2', 'landau2', 'maketh4', 'memori4',
-            'onlysi3', 'perfec2', 'planet2', 'poised3',
-            'resolu6', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'goodni5', 'postop2', 'boundl2'
-        ]
-    ]),
-    "L3_2_2-3": new Pool("L3_2_2-3", "3.2@1", "lightcone", () => [
-        ['alongt4'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['goodni5', 'postop2', 'boundl2'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'asecre3', 'aftert4', 'concer3', 'danced3',
-            'dayone6', 'dreams2', 'eyesof4', 'geniusr',
-            'indeli2', 'landau2', 'maketh4', 'memori4',
-            'onlysi3', 'perfec2', 'planet2', 'poised3',
-            'resolu6', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'goodni5', 'postop2', 'boundl2'
-        ]
-    ]),
-    "L3_1_3": new Pool("L3_1_3", "3.1@2", "lightcone", () => [
-        ['flameo6'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['perfec2', 'asecre3', 'memori4'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'boundl2', 'concer3', 'danced3',
-            'dayone6', 'dreams2', 'eyesof4', 'geniusr',
-            'goodni5', 'indeli2', 'landau2', 'maketh4',
-            'onlysi3', 'planet2', 'poised3', 'postop2',
-            'resolu6', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'perfec2', 'asecre3', 'memori4'
-        ]
-    ]),
-    "L3_1_4": new Pool("L3_1_4", "3.1@2", "lightcone", () => [
-        ['nighto3'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['perfec2', 'asecre3', 'memori4'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'boundl2', 'concer3', 'danced3',
-            'dayone6', 'dreams2', 'eyesof4', 'geniusr',
-            'goodni5', 'indeli2', 'landau2', 'maketh4',
-            'onlysi3', 'planet2', 'poised3', 'postop2',
-            'resolu6', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'perfec2', 'asecre3', 'memori4'
-        ]
-    ]),
-    "L3_1_1": new Pool("L3_1_1", "3.1@1", "lightcone", () => [
-        ['iftime5'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['planet2', 'postop2', 'trendo5'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'poised3', 'resolu6', 'shadow3', 'shared2',
-            "subscr3", 'swordp1', 'thebir5', 'themol4',
-            'undert4', 'planet2', 'postop2', 'trendo5'
-        ]
-    ]),
-    "L3_1_2": new Pool("L3_1_2", "3.1@1", "lightcone", () => [
-        ['dancea3'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['planet2', 'postop2', 'trendo5'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'geniusr', 'goodni5', 'indeli2', 'landau2',
-            'maketh4', 'memori4', 'onlysi3', 'perfec2',
-            'poised3', 'resolu6', 'shadow3', 'shared2',
-            "subscr3", 'swordp1', 'thebir5', 'themol4',
-            'undert4', 'planet2', 'postop2', 'trendo5'
-        ]
-    ]),
-    "L3_0_3": new Pool("L3_0_3", "3.0@2", "lightcone", () => [
-        ['timewo4'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['geniusg', "subscr3", 'danced3'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'dayone6', 'dreams2', 'eyesof4', 'geniusr',
-            'goodni5', 'indeli2', 'landau2', 'maketh4',
-            'memori4', 'onlysi3', 'perfec2', 'planet2',
-            'poised3', 'postop2', 'resolu6', 'shadow3',
-            'shared2', 'swordp1', 'thebir5', 'themol4',
-            'trendo5', 'undert4', 'geniusg', "subscr3", 'danced3'
-        ]
-    ]),
-    "L3_0_4-1": new Pool("L3_0_4-1", "3.0@2", "lightcone", () => [
-        ['saling5'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['geniusg', "subscr3", 'danced3'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'dayone6', 'dreams2', 'eyesof4', 'geniusr',
-            'goodni5', 'indeli2', 'landau2', 'maketh4',
-            'memori4', 'onlysi3', 'perfec2', 'planet2',
-            'poised3', 'postop2', 'resolu6', 'shadow3',
-            'shared2', 'swordp1', 'thebir5', 'themol4',
-            'trendo5', 'undert4', 'geniusg', "subscr3", 'danced3'
-        ]
-    ]),
-    "L3_0_4-2": new Pool("L3_0_4-2", "3.0@2", "lightcone", () => [
-        ['flowin2'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['geniusg', "subscr3", 'danced3'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'dayone6', 'dreams2', 'eyesof4', 'geniusr',
-            'goodni5', 'indeli2', 'landau2', 'maketh4',
-            'memori4', 'onlysi3', 'perfec2', 'planet2',
-            'poised3', 'postop2', 'resolu6', 'shadow3',
-            'shared2', 'swordp1', 'thebir5', 'themol4',
-            'trendo5', 'undert4', 'geniusg', "subscr3", 'danced3'
-        ]
-    ]),
-    "L3_0_4-3": new Pool("L3_0_4-3", "3.0@2", "lightcone", () => [
-        ['incess2'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['geniusg', "subscr3", 'danced3'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'dayone6', 'dreams2', 'eyesof4', 'geniusr',
-            'goodni5', 'indeli2', 'landau2', 'maketh4',
-            'memori4', 'onlysi3', 'perfec2', 'planet2',
-            'poised3', 'postop2', 'resolu6', 'shadow3',
-            'shared2', 'swordp1', 'thebir5', 'themol4',
-            'trendo5', 'undert4', 'geniusg', "subscr3", 'danced3'
-        ]
-    ]),
-    "L3_0_1": new Pool("L3_0_1", "3.0@1", "lightcone", () => [
-        ['intoth4'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['onlysi3', 'geniusr', 'landau2'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'goodni5', 'indeli2', 'maketh4', 'memori4',
-            'perfec2', 'planet2', 'poised3', 'postop2',
-            'resolu6', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'onlysi3', 'geniusr', 'landau2'
-        ]
-    ]),
-    "L3_0_2-1": new Pool("L3_0_2-1", "3.0@1", "lightcone", () => [
-        ['scenta4'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['onlysi3', 'geniusr', 'landau2'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'goodni5', 'indeli2', 'maketh4', 'memori4',
-            'perfec2', 'planet2', 'poised3', 'postop2',
-            'resolu6', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'onlysi3', 'geniusr', 'landau2'
-        ]
-    ]),
-    "L3_0_2-2": new Pool("L3_0_2-2", "3.0@1", "lightcone", () => [
-        ['iventu5'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['onlysi3', 'geniusr', 'landau2'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'goodni5', 'indeli2', 'maketh4', 'memori4',
-            'perfec2', 'planet2', 'poised3', 'postop2',
-            'resolu6', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'onlysi3', 'geniusr', 'landau2'
-        ]
-    ]),
-    "L3_0_2-3": new Pool("L3_0_2-3", "3.0@1", "lightcone", () => [
-        ['yethop4'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['onlysi3', 'geniusr', 'landau2'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'dreams2', 'eyesof4',
-            'goodni5', 'indeli2', 'maketh4', 'memori4',
-            'perfec2', 'planet2', 'poised3', 'postop2',
-            'resolu6', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'onlysi3', 'geniusr', 'landau2'
-        ]
-    ]),
-    "L2_7_3": new Pool("L2_7_3", "2.7@2", "lightcone", () => [
-        ['longro4'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['indeli2', 'resolu6', 'concer3'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'danced3',
-            'dayone6', 'dreams2', 'eyesof4', 'geniusr',
-            'goodni5', 'landau2', 'maketh4', 'memori4',
-            'onlysi3', 'perfec2', 'planet2', 'poised3',
-            'postop2', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'indeli2', 'resolu6', 'concer3'
-        ]
-    ]),
-    "L2_7_4": new Pool("L2_7_4", "2.7@2", "lightcone", () => [
-        ['wherea4'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['indeli2', 'resolu6', 'concer3'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'danced3',
-            'dayone6', 'dreams2', 'eyesof4', 'geniusr',
-            'goodni5', 'landau2', 'maketh4', 'memori4',
-            'onlysi3', 'perfec2', 'planet2', 'poised3',
-            'postop2', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'indeli2', 'resolu6', 'concer3'
-        ]
-    ]),
-    "L2_7_1": new Pool("L2_7_1", "2.7@1", "lightcone", () => [
-        ['agroun3'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['poised3', 'thebir5', 'swordp1'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'danced3',
-            'dayone6', 'dreams2', 'eyesof4', 'geniusr',
-            'goodni5', 'landau2', 'maketh4', 'memori4',
-            'onlysi3', 'perfec2', 'planet2', 'poised3',
-            'postop2', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'indeli2', 'resolu6', 'concer3'
-        ]
-    ]),
-    "L2_7_2": new Pool("L2_7_2", "2.7@1", "lightcone", () => [
-        ['before2'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['poised3', 'thebir5', 'swordp1'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'danced3',
-            'dayone6', 'dreams2', 'eyesof4', 'geniusr',
-            'goodni5', 'landau2', 'maketh4', 'memori4',
-            'onlysi3', 'perfec2', 'planet2', 'poised3',
-            'postop2', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'indeli2', 'resolu6', 'concer3'
-        ]
-    ]),
-    //2.6
-    "L2_6_3": new Pool("L2_6_3", "2.6@2", "lightcone", () => [
-        ['alongt4'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['dayone6', 'boundl2', 'maketh4'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'danced3',
-            'dayone6', 'eyesof4', 'geniusr',
-            'goodni5', 'landau2', 'maketh4', 'memori4',
-            'onlysi3', 'perfec2', 'planet2', 'poised3',
-            'postop2', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'indeli2', 'resolu6', 'concer3'
-        ]
-    ]),
-    "L2_6_4": new Pool("L2_6_4", "2.6@2", "lightcone", () => [
-        ['inhere3'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['dayone6', 'boundl2', 'maketh4'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'danced3',
-            'dayone6', 'eyesof4', 'geniusr',
-            'goodni5', 'landau2', 'maketh4', 'memori4',
-            'onlysi3', 'perfec2', 'planet2', 'poised3',
-            'postop2', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'indeli2', 'resolu6', 'concer3'
-        ]
-    ]),
-    "L2_6_1": new Pool("L2_6_1", "2.6@1", "lightcone", () => [
-        ['ninjut4'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['dreams2', 'aftert4', 'undert4'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'danced3',
-            'dayone6', 'dreams2', 'eyesof4', 'geniusr',
-            'goodni5', 'landau2', 'maketh4', 'memori4',
-            'onlysi3', 'perfec2', 'planet2', 'poised3',
-            'postop2', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'indeli2', 'resolu6', 'concer3'
-        ]
-    ]),
-    "L2_6_2": new Pool("L2_6_2", "2.6@1", "lightcone", () => [
-        ['bright4'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['dreams2', 'aftert4', 'undert4'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'moze', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'danced3',
-            'dayone6', 'dreams2', 'eyesof4', 'geniusr',
-            'goodni5', 'landau2', 'maketh4', 'memori4',
-            'onlysi3', 'perfec2', 'planet2', 'poised3',
-            'postop2', 'shadow3', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4', 'indeli2', 'resolu6', 'concer3'
-        ]
-    ]),
-    //2.5
-    "L2_5_3": new Pool("L2_5_3", "2.5@2", "lightcone", () => [
-        ['scenta4'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['shadow3', 'shared2', 'planet2'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'eyesof4', 'geniusr',
-            'goodni5', 'indeli2', 'landau2', 'maketh4',
-            'memori4', 'onlysi3', 'perfec2', 'planet2',
-            'postop2', 'resolu6', 'shadow3', 'shared2',
-            "subscr3", 'swordp1', 'thebir5', 'themol4',
-            'trendo5', 'undert4'
-        ]
-    ]),
-    "L2_5_4": new Pool("L2_5_4", "2.5@2", "lightcone", () => [
-        ['worris2'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['shadow3', 'shared2', 'planet2'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'eyesof4', 'geniusr',
-            'goodni5', 'indeli2', 'landau2', 'maketh4',
-            'memori4', 'onlysi3', 'perfec2', 'planet2',
-            'postop2', 'resolu6', 'shadow3', 'shared2',
-            "subscr3", 'swordp1', 'thebir5', 'themol4',
-            'trendo5', 'undert4'
-        ]
-    ]),
-    "L2_5_1": new Pool("L2_5_1", "2.5@1", "lightcone", () => [
-        ['iventu5'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['swordp1', 'resolu6', 'thebir5'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'eyesof4', 'geniusr',
-            'goodni5', 'indeli2', 'landau2', 'maketh4',
-            'memori4', 'onlysi3', 'perfec2', 'planet2',
-            'postop2', 'resolu6', 'shared2',
-            "subscr3", 'swordp1', 'thebir5', 'themol4',
-            'trendo5', 'undert4'
-        ]
-    ]),
-    "L2_5_2-1": new Pool("L2_5_2-1", "2.5@1", "lightcone", () => [
-        ['patien5'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['swordp1', 'resolu6', 'thebir5'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'eyesof4', 'geniusr',
-            'goodni5', 'indeli2', 'landau2', 'maketh4',
-            'memori4', 'onlysi3', 'perfec2', 'planet2',
-            'postop2', 'resolu6', 'shared2',
-            "subscr3", 'swordp1', 'thebir5', 'themol4',
-            'trendo5', 'undert4'
-        ]
-    ]),
-    "L2_5_2-2": new Pool("L2_5_2-2", "2.5@1", "lightcone", () => [
-        ['reforg2'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['swordp1', 'resolu6', 'thebir5'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'eyesof4', 'geniusr',
-            'goodni5', 'indeli2', 'landau2', 'maketh4',
-            'memori4', 'onlysi3', 'perfec2', 'planet2',
-            'postop2', 'resolu6', 'shared2',
-            "subscr3", 'swordp1', 'thebir5', 'themol4',
-            'trendo5', 'undert4'
-        ]
-    ]),
-    "L2_5_2-3": new Pool("L2_5_2-3", "2.5@1", "lightcone", () => [
-        ['flowin2'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['swordp1', 'resolu6', 'thebir5'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'eyesof4', 'geniusr',
-            'goodni5', 'indeli2', 'landau2', 'maketh4',
-            'memori4', 'onlysi3', 'perfec2', 'planet2',
-            'postop2', 'resolu6', 'shared2',
-            "subscr3", 'swordp1', 'thebir5', 'themol4',
-            'trendo5', 'undert4'
-        ]
-    ]),
-    //2.4
-    "L2_4_3": new Pool("L2_4_3", "2.4@2", "lightcone", () => [
-        ['thosem3'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['poised3', 'eyesof4', 'asecre3'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'eyesof4', 'geniusr',
-            'goodni5', 'indeli2', 'landau2', 'maketh4',
-            'memori4', 'onlysi3', 'perfec2', 'planet2',
-            'postop2', 'resolu6', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4'
-        ]
-    ]),
-    "L2_4_4": new Pool("L2_4_4", "2.4@2", "lightcone", () => [
-        ['earthl2'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['poised3', 'eyesof4', 'asecre3'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'eyesof4', 'geniusr',
-            'goodni5', 'indeli2', 'landau2', 'maketh4',
-            'memori4', 'onlysi3', 'perfec2', 'planet2',
-            'postop2', 'resolu6', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4'
-        ]
-    ]),
-    "L2_4_1": new Pool("L2_4_1", "2.4@1", "lightcone", () => [
-        ['dancea3'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['themol4', 'perfec2', 'thebir5'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'eyesof4', 'geniusr',
-            'goodni5', 'indeli2', 'landau2', 'maketh4',
-            'memori4', 'onlysi3', 'perfec2', 'planet2',
-            'postop2', 'resolu6', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4'
-        ]
-    ]),
-    "L2_4_2": new Pool("L2_4_2", "2.4@1", "lightcone", () => [
-        ['nighto3'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['themol4', 'perfec2', 'thebir5'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'aftert4', 'asecre3', 'boundl2', 'concer3',
-            'danced3', 'dayone6', 'eyesof4', 'geniusr',
-            'goodni5', 'indeli2', 'landau2', 'maketh4',
-            'memori4', 'onlysi3', 'perfec2', 'planet2',
-            'postop2', 'resolu6', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4'
-        ]
-    ]),
-    //2.3
-    "L2_3_3": new Pool("L2_3_3", "2.3@2", "lightcone", () => [
-        ['yethop4'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['shared2', 'trendo5', 'aftert4'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'asecre3', 'boundl2', 'concer3', 'danced3',
-            'dayone6', 'eyesof4', 'geniusr', 'goodni5',
-            'indeli2', 'landau2', 'maketh4', 'memori4',
-            'onlysi3', 'perfec2', 'planet2', 'postop2',
-            'resolu6', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4',
-            'aftert4'
-        ]
-    ]),
-    "L2_3_4": new Pool("L2_3_4", "2.3@2", "lightcone", () => [
-        ['aninst5'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['shared2', 'trendo5', 'aftert4'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'asecre3', 'boundl2', 'concer3', 'danced3',
-            'dayone6', 'eyesof4', 'geniusr', 'goodni5',
-            'indeli2', 'landau2', 'maketh4', 'memori4',
-            'onlysi3', 'perfec2', 'planet2', 'postop2',
-            'resolu6', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4',
-            'aftert4'
-        ]
-    ]),
-    "L2_3_1": new Pool("L2_3_1", "2.3@1", "lightcone", () => [
-        ['wherea4'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['memori4', 'dayone6', 'eyesof4'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'asecre3', 'boundl2', 'concer3', 'danced3',
-            'dayone6', 'eyesof4', 'geniusr', 'goodni5',
-            'indeli2', 'landau2', 'maketh4', 'memori4',
-            'onlysi3', 'perfec2', 'planet2', 'postop2',
-            'resolu6', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "L2_3_2": new Pool("L2_3_2", "2.3@1", "lightcone", () => [
-        ['pastse4'],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['memori4', 'dayone6', 'eyesof4'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'nata', 'pela',
-            'qque', 'samp', 'serv', 'ssha', 'tyun',
-            'xuey', 'ykon',
-            'asecre3', 'boundl2', 'concer3', 'danced3',
-            'dayone6', 'eyesof4', 'geniusr', 'goodni5',
-            'indeli2', 'landau2', 'maketh4', 'memori4',
-            'onlysi3', 'perfec2', 'planet2', 'postop2',
-            'resolu6', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    //2.2
-    "L2_2_3": new Pool("L2_2_3", "2.2@2", "lightcone", () => [
-        [findItem("boot").params.exclusiveLc],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['geniusr', 'asecre3', 'landau2'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'nata', 'pela', 'qque',
-            'samp', 'serv', 'ssha', 'tyun', 'xuey',
-            'ykon',
-            'asecre3', 'boundl2', 'concer3', 'danced3',
-            'dayone6', 'eyesof4', 'geniusr', 'goodni5',
-            'indeli2', 'landau2', 'maketh4', 'memori4',
-            'onlysi3', 'perfec2', 'planet2', 'postop2',
-            'resolu6', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "L2_2_4": new Pool("L2_2_4", "2.2@2", "lightcone", () => [
-        [findItem("fxua").params.exclusiveLc],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['geniusr', 'asecre3', 'landau2'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'nata', 'pela', 'qque',
-            'samp', 'serv', 'ssha', 'tyun', 'xuey',
-            'ykon',
-            'asecre3', 'boundl2', 'concer3', 'danced3',
-            'dayone6', 'eyesof4', 'geniusr', 'goodni5',
-            'indeli2', 'landau2', 'maketh4', 'memori4',
-            'onlysi3', 'perfec2', 'planet2', 'postop2',
-            'resolu6', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "L2_2_1": new Pool("L2_2_1", "2.2@1", "lightcone", () => [
-        [findItem("robi").params.exclusiveLc],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['swordp1', 'boundl2', 'perfec2'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'nata', 'pela', 'qque',
-            'samp', 'serv', 'ssha', 'tyun', 'xuey',
-            'ykon',
-            'asecre3', 'boundl2', 'concer3', 'danced3',
-            'dayone6', 'eyesof4', 'geniusr', 'goodni5',
-            'indeli2', 'landau2', 'maketh4', 'memori4',
-            'onlysi3', 'perfec2', 'planet2', 'postop2',
-            'resolu6', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "L2_2_2": new Pool("L2_2_2", "2.2@1", "lightcone", () => [
-        [findItem("tonu").params.exclusiveLc],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['swordp1', 'boundl2', 'perfec2'],
-        ['arla', 'asta', 'dhen', 'gall', 'guin',
-            'hany', 'hert', 'hook', 'luka', 'lynx',
-            'marP', 'mish', 'nata', 'pela', 'qque',
-            'samp', 'serv', 'ssha', 'tyun', 'xuey',
-            'ykon',
-            'asecre3', 'boundl2', 'concer3', 'danced3',
-            'dayone6', 'eyesof4', 'geniusr', 'goodni5',
-            'indeli2', 'landau2', 'maketh4', 'memori4',
-            'onlysi3', 'perfec2', 'planet2', 'postop2',
-            'resolu6', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    //2.1
-    "L2_1_3": new Pool("L2_1_3", "2.1@2", "lightcone", () => [
-        [findItem("aven").params.exclusiveLc],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['concer3', 'shared2', 'maketh4'],
-        ['arla', 'asta', 'dhen', 'guin', 'hany',
-            'hert', 'hook', 'luka', 'lynx', 'marP',
-            'mish', 'nata', 'pela', 'qque', 'samp',
-            'serv', 'ssha', 'tyun', 'xuey', 'ykon',
-            'asecre3', 'concer3', 'danced3',
-            'dayone6', 'eyesof4', 'geniusr', 'goodni5',
-            'indeli2', 'landau2', 'maketh4', 'memori4',
-            'onlysi3', 'perfec2', 'planet2', 'postop2',
-            'resolu6', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "L2_1_4": new Pool("L2_1_4", "2.1@2", "lightcone", () => [
-        [findItem("jliu").params.exclusiveLc],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['concer3', 'shared2', 'maketh4'],
-        ['arla', 'asta', 'dhen', 'guin', 'hany',
-            'hert', 'hook', 'luka', 'lynx', 'marP',
-            'mish', 'nata', 'pela', 'qque', 'samp',
-            'serv', 'ssha', 'tyun', 'xuey', 'ykon',
-            'asecre3', 'concer3', 'danced3',
-            'dayone6', 'eyesof4', 'geniusr', 'goodni5',
-            'indeli2', 'landau2', 'maketh4', 'memori4',
-            'onlysi3', 'perfec2', 'planet2', 'postop2',
-            'resolu6', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "L2_1_1": new Pool("L2_1_1", "2.1@1", "lightcone", () => [
-        [findItem("ache").params.exclusiveLc],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['goodni5', 'postop2', 'subscr3'],
-        ['arla', 'asta', 'dhen', 'guin', 'hany',
-            'hert', 'hook', 'luka', 'lynx', 'marP',
-            'mish', 'nata', 'pela', 'qque', 'samp',
-            'serv', 'ssha', 'tyun', 'xuey', 'ykon',
-            'asecre3', 'danced3',
-            'dayone6', 'eyesof4', 'geniusr', 'goodni5',
-            'indeli2', 'landau2', 'maketh4', 'memori4',
-            'onlysi3', 'perfec2', 'planet2', 'postop2',
-            'resolu6', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "L2_1_2": new Pool("L2_1_2", "2.1@1", "lightcone", () => [
-        [findItem("lcha").params.exclusiveLc],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['goodni5', 'postop2', 'subscr3'],
-        ['arla', 'asta', 'dhen', 'guin', 'hany',
-            'hert', 'hook', 'luka', 'lynx', 'marP',
-            'mish', 'nata', 'pela', 'qque', 'samp',
-            'serv', 'ssha', 'tyun', 'xuey', 'ykon',
-            'asecre3', 'danced3',
-            'dayone6', 'eyesof4', 'geniusr', 'goodni5',
-            'indeli2', 'landau2', 'maketh4', 'memori4',
-            'onlysi3', 'perfec2', 'planet2', 'postop2',
-            'resolu6', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    //2.0
-    "L2_0_1": new Pool("L2_0_1", "2.0@1", "lightcone", () => [
-        [findItem("blsw").params.exclusiveLc],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['indeli2', 'danced3', 'resolu6'],
-        ['arla', 'asta', 'dhen', 'guin', 'hany',
-            'hert', 'hook', 'luka', 'lynx', 'marP',
-            'nata', 'pela', 'qque', 'samp',
-            'serv', 'ssha', 'tyun', 'xuey', 'ykon',
-            'asecre3', 'danced3',
-            'dayone6', 'eyesof4', 'geniusr', 'goodni5',
-            'indeli2', 'landau2', 'maketh4', 'memori4',
-            'onlysi3', 'perfec2', 'planet2', 'postop2',
-            'resolu6', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "L2_0_2": new Pool("L2_0_2", "2.0@1", "lightcone", () => [
-        [findItem("dhil").params.exclusiveLc],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['indeli2', 'danced3', 'resolu6'],
-        ['arla', 'asta', 'dhen', 'guin', 'hany',
-            'hert', 'hook', 'luka', 'lynx', 'marP',
-            'nata', 'pela', 'qque', 'samp',
-            'serv', 'ssha', 'tyun', 'xuey', 'ykon',
-            'asecre3', 'danced3',
-            'dayone6', 'eyesof4', 'geniusr', 'goodni5',
-            'indeli2', 'landau2', 'maketh4', 'memori4',
-            'onlysi3', 'perfec2', 'planet2', 'postop2',
-            'resolu6', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "L2_0_3": new Pool("L2_0_3", "2.0@2", "lightcone", () => [
-        [findItem("spar").params.exclusiveLc],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['geniusr', 'planet2', 'undert4'],
-        ['arla', 'asta', 'dhen', 'guin', 'hany',
-            'hert', 'hook', 'luka', 'lynx', 'marP',
-            'nata', 'pela', 'qque', 'samp',
-            'serv', 'ssha', 'tyun', 'xuey', 'ykon',
-            'asecre3', 'danced3',
-            'dayone6', 'eyesof4', 'geniusr', 'goodni5',
-            'landau2', 'maketh4', 'memori4',
-            'onlysi3', 'perfec2', 'planet2', 'postop2',
-            'resolu6', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    "L2_0_4": new Pool("L2_0_4", "2.0@2", "lightcone", () => [
-        [findItem("jyua").params.exclusiveLc],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['geniusr', 'planet2', 'undert4'],
-        ['arla', 'asta', 'dhen', 'guin', 'hany',
-            'hert', 'hook', 'luka', 'lynx', 'marP',
-            'nata', 'pela', 'qque', 'samp',
-            'serv', 'ssha', 'tyun', 'xuey', 'ykon',
-            'asecre3', 'danced3',
-            'dayone6', 'eyesof4', 'geniusr', 'goodni5',
-            'landau2', 'maketh4', 'memori4',
-            'onlysi3', 'perfec2', 'planet2', 'postop2',
-            'resolu6', 'shared2', "subscr3", 'swordp1',
-            'thebir5', 'themol4', 'trendo5', 'undert4'
-        ]
-    ]),
-    //1.6
-    "L1_6_3": new Pool("L1_6_3", "1.6@2", "lightcone", () => [
-        [findItem("rati").params.exclusiveLc],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['landau2', 'onlysi3', 'perfec2'],
-        ['arla', 'asta', 'dhen', 'guin', 'hany',
-            'hert', 'hook', 'luka', 'lynx', 'marP',
-            'nata', 'pela', 'qque', 'samp', 'serv',
-            'ssha', 'tyun', 'ykon',
-            'asecre3', 'danced3', 'dayone6', 'eyesof4',
-            'geniusr', 'goodni5', 'landau2', 'maketh4',
-            'memori4', 'onlysi3', 'perfec2', 'planet2',
-            'postop2', 'resolu6', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4'
-        ]
-    ]),
-    "L1_6_4": new Pool("L1_6_4", "1.6@2", "lightcone", () => [
-        [findItem("kafk").params.exclusiveLc],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['landau2', 'onlysi3', 'perfec2'],
-        ['arla', 'asta', 'dhen', 'guin', 'hany',
-            'hert', 'hook', 'luka', 'lynx', 'marP',
-            'nata', 'pela', 'qque', 'samp', 'serv',
-            'ssha', 'tyun', 'ykon',
-            'asecre3', 'danced3', 'dayone6', 'eyesof4',
-            'geniusr', 'goodni5', 'landau2', 'maketh4',
-            'memori4', 'onlysi3', 'perfec2', 'planet2',
-            'postop2', 'resolu6', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4'
-        ]
-    ]),
-    "L1_6_1": new Pool("L1_6_1", "1.6@1", "lightcone", () => [
-        [findItem("rmei").params.exclusiveLc],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['asecre3', 'dayone6', 'planet2'],
-        ['arla', 'asta', 'dhen', 'guin', 'hany',
-            'hert', 'hook', 'luka', 'lynx', 'marP',
-            'nata', 'pela', 'qque', 'samp', 'serv',
-            'ssha', 'tyun', 'ykon',
-            'asecre3', 'danced3', 'dayone6', 'eyesof4',
-            'geniusr', 'goodni5', 'landau2', 'maketh4',
-            'memori4', 'onlysi3', 'perfec2', 'planet2',
-            'postop2', 'resolu6', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4'
-        ]
-    ]),
-    "L1_6_2": new Pool("L1_6_2", "1.6@1", "lightcone", () => [
-        [findItem("blad").params.exclusiveLc],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['asecre3', 'dayone6', 'planet2'],
-        ['arla', 'asta', 'dhen', 'guin', 'hany',
-            'hert', 'hook', 'luka', 'lynx', 'marP',
-            'nata', 'pela', 'qque', 'samp', 'serv',
-            'ssha', 'tyun', 'ykon',
-            'asecre3', 'danced3', 'dayone6', 'eyesof4',
-            'geniusr', 'goodni5', 'landau2', 'maketh4',
-            'memori4', 'onlysi3', 'perfec2', 'planet2',
-            'postop2', 'resolu6', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4'
-        ]
-    ]),
-    //1.5
-    "L1_5_2": new Pool("L1_5_2", "1.5@2", "lightcone", () => [
-        [findItem("arge").params.exclusiveLc],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['postop2', 'thebir5', 'undert4'],
-        ['arla', 'asta', 'dhen', 'guin',
-            'hert', 'hook', 'luka', 'lynx', 'marP',
-            'nata', 'pela', 'qque', 'samp', 'serv',
-            'ssha', 'tyun', 'ykon',
-            'asecre3', 'danced3', 'dayone6', 'eyesof4',
-            'geniusr', 'goodni5', 'landau2', 'maketh4',
-            'memori4', 'onlysi3', 'perfec2', 'planet2',
-            'postop2', 'resolu6', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4'
-        ]
-    ]),
-    "L1_5_3": new Pool("L1_5_3", "1.5@2", "lightcone", () => [
-        [findItem("swol").params.exclusiveLc],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['postop2', 'thebir5', 'undert4'],
-        ['arla', 'asta', 'dhen', 'guin',
-            'hert', 'hook', 'luka', 'lynx', 'marP',
-            'nata', 'pela', 'qque', 'samp', 'serv',
-            'ssha', 'tyun', 'ykon',
-            'asecre3', 'danced3', 'dayone6', 'eyesof4',
-            'geniusr', 'goodni5', 'landau2', 'maketh4',
-            'memori4', 'onlysi3', 'perfec2', 'planet2',
-            'postop2', 'resolu6', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4'
-        ]
-    ]),
-    "L1_5_1": new Pool("L1_5_1", "1.5@1", "lightcone", () => [
-        [findItem("hhuo").params.exclusiveLc],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['shared2', 'subscr3', 'trendo5'],
-        ['arla', 'asta', 'dhen', 'guin',
-            'hert', 'hook', 'luka', 'lynx', 'marP',
-            'nata', 'pela', 'qque', 'samp', 'serv',
-            'ssha', 'tyun', 'ykon',
-            'asecre3', 'danced3', 'dayone6', 'eyesof4',
-            'geniusr', 'goodni5', 'landau2', 'maketh4',
-            'memori4', 'onlysi3', 'perfec2', 'planet2',
-            'postop2', 'resolu6', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4'
-        ]
-    ]),
-    //1.4
-    "L1_4_2": new Pool("L1_4_2", "1.4@2", "lightcone", () => [
-        [findItem("tonu").params.exclusiveLc],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['onlysi3', 'resolu6', 'themol4'],
-        ['arla', 'asta', 'dhen',
-            'hert', 'hook', 'luka', 'lynx', 'marP',
-            'nata', 'pela', 'qque', 'samp', 'serv',
-            'ssha', 'tyun', 'ykon',
-            'asecre3', 'danced3', 'dayone6', 'eyesof4',
-            'geniusr', 'goodni5', 'landau2', 'maketh4',
-            'memori4', 'onlysi3', 'perfec2', 'planet2',
-            'postop2', 'resolu6', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4'
-        ]
-    ]),
-    "L1_4_3": new Pool("L1_4_3", "1.4@2", "lightcone", () => [
-        [findItem("seel").params.exclusiveLc],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['onlysi3', 'resolu6', 'themol4'],
-        ['arla', 'asta', 'dhen',
-            'hert', 'hook', 'luka', 'lynx', 'marP',
-            'nata', 'pela', 'qque', 'samp', 'serv',
-            'ssha', 'tyun', 'ykon',
-            'asecre3', 'danced3', 'dayone6', 'eyesof4',
-            'geniusr', 'goodni5', 'landau2', 'maketh4',
-            'memori4', 'onlysi3', 'perfec2', 'planet2',
-            'postop2', 'resolu6', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4'
-        ]
-    ]),
-    "L1_4_1": new Pool("L1_4_1", "1.4@1", "lightcone", () => [
-        [findItem("jliu").params.exclusiveLc],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['eyesof4', 'maketh4', 'memori4'],
-        ['arla', 'asta', 'dhen',
-            'hert', 'hook', 'luka', 'lynx', 'marP',
-            'nata', 'pela', 'qque', 'samp', 'serv',
-            'ssha', 'tyun', 'ykon',
-            'asecre3', 'danced3', 'dayone6', 'eyesof4',
-            'geniusr', 'goodni5', 'landau2', 'maketh4',
-            'memori4', 'onlysi3', 'perfec2', 'planet2',
-            'postop2', 'resolu6', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4'
-        ]
-    ]),
-    //1.3
-    "L1_3_2": new Pool("L1_3_2", "1.3@2", "lightcone", () => [
-        [findItem("fxua").params.exclusiveLc],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['perfec2', 'undert4', 'trendo5'],
-        ['arla', 'asta', 'dhen', 'hert', 'hook',
-            'luka', 'marP', 'nata', 'pela', 'qque',
-            'samp', 'serv', 'ssha', 'tyun', 'ykon',
-            'asecre3', 'danced3', 'dayone6', 'eyesof4',
-            'geniusr', 'goodni5', 'landau2', 'maketh4',
-            'memori4', 'onlysi3', 'perfec2', 'planet2',
-            'postop2', 'resolu6', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4'
-        ]
-    ]),
-    "L1_3_1": new Pool("L1_3_1", "1.3@1", "lightcone", () => [
-        [findItem("dhil").params.exclusiveLc],
-        ['butthe5', 'inthen6', 'moment3', 'nighto5', 'sleepl4', 'someth2', 'timewa5'],
-        ['danced3', 'landau2', 'planet2'],
-        ['arla', 'asta', 'dhen', 'hert', 'hook',
-            'luka', 'marP', 'nata', 'pela', 'qque',
-            'samp', 'serv', 'ssha', 'tyun', 'ykon',
-            'asecre3', 'danced3', 'dayone6', 'eyesof4',
-            'geniusr', 'goodni5', 'landau2', 'maketh4',
-            'memori4', 'onlysi3', 'perfec2', 'planet2',
-            'postop2', 'resolu6', 'shared2', "subscr3",
-            'swordp1', 'thebir5', 'themol4', 'trendo5',
-            'undert4'
-        ]
-    ]),
-};
+var LIGHTCONE_EVENT_WARPS = {};
 
 var ORDERED_ALL_WARP_CAPTIONS = [];//盛放全部卡池代号："C3_1_2"和upName
 var TOTAL_EVENT_WARPS = { ...CHARACTER_EVENT_WARPS, ...LIGHTCONE_EVENT_WARPS };
 
+// Fandom-sourced canonical pool records replace the legacy inline definitions.
+if (typeof CANONICAL_POOLS !== "undefined") {
+    CHARACTER_EVENT_WARPS = {};
+    LIGHTCONE_EVENT_WARPS = {};
+    for (const record of CANONICAL_POOLS) {
+        const pool = new Pool(record);
+        if (record.type === "character") CHARACTER_EVENT_WARPS[pool.code] = pool;
+        else LIGHTCONE_EVENT_WARPS[pool.code] = pool;
+    }
+    TOTAL_EVENT_WARPS = { ...CHARACTER_EVENT_WARPS, ...LIGHTCONE_EVENT_WARPS };
+}
 
 function getVersionSupCharacters(versionKey) {
     var filteredOutItems = [];
     var allCharaPools = Object.keys(CHARACTER_EVENT_WARPS);
-    filteredOutItems = allCharaPools.filter((every) => CHARACTER_EVENT_WARPS[every].versionInfo == versionKey);
+    filteredOutItems = allCharaPools.filter((every) => CHARACTER_EVENT_WARPS[every].hasVersion(versionKey));
     // console.log(versionKey)
     var output = []
     for (var i = 0; i < filteredOutItems.length; i++) {
-        output.push(CHARACTER_EVENT_WARPS[filteredOutItems[i]].contents()[0][0]);
+        output.push(...CHARACTER_EVENT_WARPS[filteredOutItems[i]].contents()[0]);
     }
-    return output;
+    return [...new Set(output)];
 }
 function getVersionSupLightcones(versionKey) {
     var filteredOutItems = [];
     var allLCPools = Object.keys(LIGHTCONE_EVENT_WARPS);
-    filteredOutItems = allLCPools.filter((every) => LIGHTCONE_EVENT_WARPS[every].versionInfo == versionKey);
+    filteredOutItems = allLCPools.filter((every) => LIGHTCONE_EVENT_WARPS[every].hasVersion(versionKey));
     var output = []
     for (var i = 0; i < filteredOutItems.length; i++) {
-        output.push(LIGHTCONE_EVENT_WARPS[filteredOutItems[i]].contents()[0][0]);
+        output.push(...LIGHTCONE_EVENT_WARPS[filteredOutItems[i]].contents()[0]);
     }
-    return output;
+    return [...new Set(output)];
 }
 
 /**
@@ -4719,19 +1005,20 @@ function refreshAllPoolSupCode() {
     for (var i = 0; i < ORDERED_ALL_WARP_CAPTIONS.length; i++) {
         ORDERED_ALL_WARP_CAPTIONS[i] = {
             code: ORDERED_ALL_WARP_CAPTIONS[i],
-            upName: findItem(TOTAL_EVENT_WARPS[ORDERED_ALL_WARP_CAPTIONS[i]].contents()[0][0]).fullName[LANGUAGE]
+            upName: TOTAL_EVENT_WARPS[ORDERED_ALL_WARP_CAPTIONS[i]].supCodes()
+                .map(code => localizedName(findItem(code))).join(" / ")
         }
     }
 }
 refreshAllPoolSupCode();
 
 function switchLanguage() {
-    if (LANGUAGE == 'zh-CN') {
-        LANGUAGE = 'en';
-    } else if (LANGUAGE == 'en') {
+    if (LANGUAGE == 'en') {
         LANGUAGE = 'jp';
-    } else {
+    } else if (LANGUAGE == 'jp') {
         LANGUAGE = 'zh-CN';
+    } else {
+        LANGUAGE = 'en';
     }
     for (eachPoolCode in TOTAL_EVENT_WARPS) {
         let pool = TOTAL_EVENT_WARPS[eachPoolCode];
@@ -4740,7 +1027,7 @@ function switchLanguage() {
     refreshAllPoolSupCode();
     refreshFilterBoxDisplay();
     refreshPoolSelector(E_Form_CharacterPoolInput);
-    refreshPoolSelector(P_Form_PFS);
+    if (P_Form_PFS) refreshPoolSelector(P_Form_PFS);
     modifiedScommonVersionDetection();
 }
 
@@ -4754,23 +1041,26 @@ var SELECTED_POOL_NAME = "";
 function selectPool(poolName) {
     if (TOTAL_EVENT_WARPS[poolName] == undefined) return;
     SELECTED_POOL_NAME = poolName;
-    CURRENT_POOLTYPE = TOTAL_EVENT_WARPS[poolName].type;
-    Sup = deepClone(TOTAL_EVENT_WARPS[poolName].contents()[0]);
-    Scommon = deepClone(TOTAL_EVENT_WARPS[poolName].contents()[1]);
-    /**
-     * 在之前(vβ5.2.0)，我为了使Scommon能直接获取最新的included的数据，不得不
-     * 添加了一个判断版本时间的逻辑。即，若版本大于3.2，更新Scommon的contents的
-     * [1]对included的地址引用，然后再进行一次deepClone，这显然是非常繁琐的。
-     * 而在vβ5.2.1，我采用了Getter函数动态管理included的引用，解决了此处的所有问
-     * 题，代码得以统一。
-     * Getter函数在处理动态的对象成员数据时，的确非常好用。
-     */
-    if (Scommon.length != 7) {
+    const selectedPool = TOTAL_EVENT_WARPS[poolName];
+    CURRENT_POOLTYPE = selectedPool.type;
+    Sup = deepClone(selectedPool.supCodes());
+    const availableScommon = deepClone(selectedPool.scommon);
+    if (selectedPool.type === PoolType.Character) {
+        // 页面 character_5 是“可用”集合（4.7 为 13）；实际概率使用玩家勾选的 7 个。
+        Scommon = included_Scommon.filter(code => availableScommon.includes(code));
+        for (const code of availableScommon) {
+            if (Scommon.length >= 7) break;
+            if (!Scommon.includes(code)) Scommon.push(code);
+        }
+    } else {
+        Scommon = availableScommon;
+    }
+    if (Scommon.length !== 7) {
         alert("错误：允许获取的5星常驻项目的数目不为7。");
         throw new Error("selectPool: Scommon的元素数目不为7！");
     }
-    Rup = deepClone(TOTAL_EVENT_WARPS[poolName].contents()[2]);
+    Rup = deepClone(selectedPool.rup);
     let temp = new Set(Rup);
-    Rcommon = new Set(deepClone(TOTAL_EVENT_WARPS[poolName].contents()[3]));
+    Rcommon = new Set(deepClone(selectedPool.rcommon));
     Rcommon = [...temp.getComplimentFrom(Rcommon)];
 }

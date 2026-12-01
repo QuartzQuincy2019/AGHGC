@@ -254,6 +254,15 @@ function warpWithInfo(status, obtained, poolType = CURRENT_POOLTYPE) {
             break;
         }
         case 14: {
+            // 联动/特殊卡池可能没有 4★ 当期 Up；退化为普通 4★，避免取到 undefined。
+            if (Rup.length === 0) {
+                result = getRandomElement(Rcommon);
+                resultStatus = new ResultStatus(result, 4);
+                status.RCount = 0;
+                status.SCount++;
+                status.RupSwitch = true;
+                break;
+            }
             result = getRandomElement(Rup);
             resultStatus = new ResultStatus(result, 14);
             status.RCount = 0;
@@ -307,7 +316,7 @@ function translateWarpInfo(obj) {
     if (Sup.includes(obj.rStatus.codeName)) {
         span0.classList.add("BoldBlue", "SupItemTitle");
     };
-    span0.innerHTML = item.fullName[LANGUAGE] + '<br>';
+    span0.innerHTML = localizedName(item) + '<br>';
 
 
     var span0f = document.createElement('span');

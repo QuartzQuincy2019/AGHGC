@@ -1,3 +1,4 @@
+// DEPRECATED: old Monte Carlo worker; M4.js now uses exact DP and does not load this file.
 importScripts("./core.js");
 importScripts("./plugins/mjd.js");
 importScripts("./settings.js");

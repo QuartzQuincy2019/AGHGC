@@ -10,9 +10,9 @@ function getPredictionFormValue() {
     // var pull = document.getElementById("PreForm_PullInput").value;
     var SupNumber = document.getElementById("PreForm_SupInput").value;
     selectPool(pool);
-    document.getElementById("PreForm_SupTargetDisplay").innerHTML = "<p class='BoldBlue'>" + findItem(Sup).fullName[LANGUAGE] + "&nbsp;&nbsp;&nbsp;x</p>";
-E_PreForm_SupTargetDisplay.innerHTML = '<p><span class="BoldBlue">' + findItem(Sup).fullName[LANGUAGE] + '</span> x</p>';
-    P_Form_PredictionTableArea.innerHTML = '“抽取目标数量”不允许多于65。对抽取过程进行计算，最多需要20秒钟。期间请勿再次按下“开始计算”按钮。';
+    document.getElementById("PreForm_SupTargetDisplay").innerHTML = "<p class='BoldBlue'>" + localizedName(findItem(Sup)) + "&nbsp;&nbsp;&nbsp;x</p>";
+E_PreForm_SupTargetDisplay.innerHTML = '<p><span class="BoldBlue">' + localizedName(findItem(Sup)) + '</span> x</p>';
+    P_Form_PredictionTableArea.innerHTML = t('predictTooMany');
     return {
         selectedPool: pool, //所选卡池
         isGuaranteed: Number(gua5),  //是否大保底
@@ -24,8 +24,8 @@ E_PreForm_SupTargetDisplay.innerHTML = '<p><span class="BoldBlue">' + findItem(S
 function predict() {
     var predictionFormValueObj = getPredictionFormValue();
     if (predictionFormValueObj.targetQty > 65) {
-        alert("“抽取目标数量”超出安全值！");
-        throw new Error("“抽取目标数量”超出安全值！");
+        alert(t("predictExceeded"));
+        throw new Error(t("predictExceeded"));
     }
     var pool = TOTAL_EVENT_WARPS[predictionFormValueObj.selectedPool];
     var poolType = pool.type;
@@ -133,7 +133,7 @@ function predict() {
         _table.appendChild(_tr);
     }
     //显示期望
-    document.getElementById("PredictionExpectationArea").innerHTML = "达成抽取目标的期望抽数：<span class='BoldBlue'>" + formatFloat(PREDICTION_RESULTS.E, PRECISION) + "</span>";
+    document.getElementById("PredictionExpectationArea").innerHTML = t("predictExpectation") + "<span class='BoldBlue'>" + formatFloat(PREDICTION_RESULTS.E, PRECISION) + "</span>";
     document.getElementById("PredictionTableArea").appendChild(_table);
 }
 

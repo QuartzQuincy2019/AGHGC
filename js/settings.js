@@ -1,4 +1,13 @@
-var LANGUAGE = "zh-CN";
+var LANGUAGE = (() => {
+    try {
+        const fromUrl = new URLSearchParams(location.search).get("lang");
+        const stored = localStorage.getItem("aghgc-language");
+        const code = fromUrl || stored || "en";
+        return ["en", "zh-CN", "jp"].includes(code) ? code : "en";
+    } catch (e) {
+        return "en";
+    }
+})();
 var testMaximum = 100000;
 
 /**
